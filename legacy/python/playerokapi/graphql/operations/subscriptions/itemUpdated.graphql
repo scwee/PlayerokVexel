@@ -1,6 +1,0 @@
-subscription itemUpdated($filter: ItemFilter!, $showForbiddenImage: Boolean) {
-  itemUpdated(filter: $filter) {
-    ...RegularItem
-    __typename
-  }
-}

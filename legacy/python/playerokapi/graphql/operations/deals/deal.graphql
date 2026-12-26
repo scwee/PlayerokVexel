@@ -1,6 +1,0 @@
-query deal($id: UUID!, $hasSupportAccess: Boolean!, $showForbiddenImage: Boolean) {
-  deal(id: $id) {
-    ...RegularItemDealWithUserVipStatus
-    __typename
-  }
-}

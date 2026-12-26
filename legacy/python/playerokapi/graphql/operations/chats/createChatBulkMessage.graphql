@@ -1,6 +1,0 @@
-mutation createChatBulkMessage($input: CreateChatBulkMessageInput!, $file: Upload) {
-  createChatBulkMessage(input: $input, file: $file) {
-    ...ChatBulkMessage
-    __typename
-  }
-}

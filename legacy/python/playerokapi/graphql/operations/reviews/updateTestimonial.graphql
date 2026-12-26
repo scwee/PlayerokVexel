@@ -1,6 +1,0 @@
-mutation updateTestimonial($input: UpdateTestimonialInput!, $showForbiddenImage: Boolean) {
-  updateTestimonial(input: $input) {
-    ...RegularTestimonial
-    __typename
-  }
-}

@@ -1,6 +1,0 @@
-subscription chatUpdated($filter: ChatFilter, $showForbiddenImage: Boolean) {
-  chatUpdated(filter: $filter) {
-    ...ChatUpdatedFields
-    __typename
-  }
-}

@@ -1,6 +1,0 @@
-query games($pagination: Pagination, $filter: GameFilter, $sort: Sort) {
-  games(pagination: $pagination, filter: $filter, sort: $sort) {
-    ...GameList
-    __typename
-  }
-}

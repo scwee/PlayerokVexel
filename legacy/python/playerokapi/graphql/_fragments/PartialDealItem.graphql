@@ -1,5 +1,0 @@
-fragment PartialDealItem on Item {
-  ...PartialDealMyItem
-  ...PartialDealForeignItem
-  __typename
-}

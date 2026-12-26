@@ -1,6 +1,0 @@
-mutation removeTestimonial($id: UUID!, $showForbiddenImage: Boolean) {
-  removeTestimonial(id: $id) {
-    ...RegularTestimonial
-    __typename
-  }
-}

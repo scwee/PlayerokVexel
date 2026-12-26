@@ -1,4 +1,0 @@
-fragment RegularChatId on Chat {
-  id
-  __typename
-}

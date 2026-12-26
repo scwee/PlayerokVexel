@@ -1,4 +1,0 @@
-fragment ItemUser on UserFragment {
-  ...UserEdgeNode
-  __typename
-}

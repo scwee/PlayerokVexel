@@ -1,6 +1,0 @@
-subscription chatMarkedAsRead($filter: ChatFilter, $showForbiddenImage: Boolean) {
-  chatMarkedAsRead(filter: $filter) {
-    ...ChatUpdatedFields
-    __typename
-  }
-}

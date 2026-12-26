@@ -1,4 +1,0 @@
-fragment ChatMessageUserFields on UserFragment {
-  ...UserEdgeNode
-  __typename
-}

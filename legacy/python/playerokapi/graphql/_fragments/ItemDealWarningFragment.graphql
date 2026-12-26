@@ -1,7 +1,0 @@
-fragment ItemDealWarningFragment on ItemDealWarning {
-  id
-  status
-  title
-  text
-  __typename
-}

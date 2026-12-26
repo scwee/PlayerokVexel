@@ -1,6 +1,0 @@
-mutation publishItem($input: PublishItemInput!, $showForbiddenImage: Boolean) {
-  publishItem(input: $input) {
-    ...RegularItem
-    __typename
-  }
-}

@@ -1,4 +1,0 @@
-fragment ItemDealEdgeNodeFields on ItemDeal {
-  ...PartialItemDeal
-  __typename
-}

@@ -1,5 +1,0 @@
-fragment ChatDealItemEdgeNode on ItemProfile {
-  ...ChatDealMyItemEdgeNode
-  ...ChatDealForeignItemEdgeNode
-  __typename
-}

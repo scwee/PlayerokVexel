@@ -1,6 +1,0 @@
-mutation createChatMessage($input: CreateChatMessageInput!, $file: Upload, $showForbiddenImage: Boolean) {
-  createChatMessage(input: $input, file: $file) {
-    ...RegularChatMessage
-    __typename
-  }
-}

@@ -1,5 +1,0 @@
-fragment ItemEdgeNode on ItemProfile {
-  ...MyItemEdgeNode
-  ...ForeignItemEdgeNode
-  __typename
-}

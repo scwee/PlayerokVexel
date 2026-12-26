@@ -1,6 +1,0 @@
-fragment ItemDealAutomationObtainingField on AutomationObtainingFieldItemDeals {
-  code
-  value
-  name
-  __typename
-}

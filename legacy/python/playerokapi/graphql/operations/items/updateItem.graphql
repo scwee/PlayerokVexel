@@ -1,6 +1,0 @@
-mutation updateItem($input: UpdateItemInput!, $addedAttachments: [Upload!], $showForbiddenImage: Boolean) {
-  updateItem(input: $input, addedAttachments: $addedAttachments) {
-    ...RegularItem
-    __typename
-  }
-}

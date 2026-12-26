@@ -1,8 +1,0 @@
-fragment TestimonialProfileFields on TestimonialProfile {
-  id
-  status
-  text
-  rating
-  createdAt
-  __typename
-}

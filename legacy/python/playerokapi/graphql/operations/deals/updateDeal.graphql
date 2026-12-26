@@ -1,6 +1,0 @@
-mutation updateDeal($input: UpdateItemDealInput!, $showForbiddenImage: Boolean) {
-  updateDeal(input: $input) {
-    ...RegularItemDeal
-    __typename
-  }
-}

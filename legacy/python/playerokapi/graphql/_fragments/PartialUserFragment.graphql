@@ -1,4 +1,0 @@
-fragment PartialUserFragment on UserFragment {
-  id
-  __typename
-}

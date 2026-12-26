@@ -1,6 +1,0 @@
-fragment ViewerHasEnabledNotifications on User {
-  id
-  hasEnabledNotifications
-  shouldShowEnableNotifications
-  __typename
-}

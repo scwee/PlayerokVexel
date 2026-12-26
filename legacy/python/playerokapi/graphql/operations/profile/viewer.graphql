@@ -1,6 +1,0 @@
-query viewer {
-  viewer {
-    ...Viewer
-    __typename
-  }
-}

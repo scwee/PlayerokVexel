@@ -1,6 +1,0 @@
-query payouts($pagination: Pagination, $filter: PayoutFilter!) {
-  payouts(pagination: $pagination, filter: $filter) {
-    ...PayoutList
-    __typename
-  }
-}

@@ -1,7 +1,0 @@
-fragment RegularFile on File {
-  id
-  url
-  filename
-  mime
-  __typename
-}

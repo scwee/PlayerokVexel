@@ -1,8 +1,0 @@
-fragment TransactionProviderPropsFragment on TransactionProviderPropsFragment {
-  requiredUserData {
-    ...TransactionProviderRequiredUserData
-    __typename
-  }
-  tooltip
-  __typename
-}
