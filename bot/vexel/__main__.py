@@ -4,7 +4,7 @@ import os
 import sys
 
 from .bridge import Bridge, Failure
-from .config import STATE, load, wizard
+from .config import STATE, SetupError, load, wizard
 from .store import Store
 
 
@@ -113,6 +113,10 @@ def main():
             asyncio.run(run(mode))
     except KeyboardInterrupt:
         return
+    except SetupError as exc:
+        sys.exit(str(exc))
+    except EOFError:
+        sys.exit("Ввод прерван. Запустите настройку снова в интерактивном терминале.")
     except BlockingIOError:
         sys.exit("Playerok Vexel уже запущен. Остановите его перед настройкой.")
     except Failure as exc:

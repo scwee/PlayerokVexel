@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import warnings
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -90,9 +91,26 @@ def read_export(path):
     return cookies(raw.decode("utf-8-sig"))
 
 
+class SetupError(Exception):
+    """Only fixed, non-sensitive setup diagnostics may be shown to the user."""
+
+
+def hidden(prompt):
+    # Never fall back to echoing credentials when the terminal lacks echo control.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            return getpass.getpass(prompt).strip()
+        except (getpass.GetPassWarning, OSError, ValueError) as exc:
+            raise SetupError(
+                "Скрытый ввод недоступен. Откройте интерактивный SSH-терминал "
+                "и запустите bash start.sh setup."
+            ) from exc
+
+
 def wizard():
     if not sys.stdin.isatty():
-        raise ValueError("Нужен интерактивный терминал")
+        raise SetupError("Для настройки нужен интерактивный терминал.")
     from rich.console import Console
 
     console = Console()
@@ -100,19 +118,51 @@ def wizard():
     console.print(
         "Управление доступно одному владельцу в личном чате. Автоматизация выключена."
     )
-    owner = int(input("Ваш числовой Telegram ID: ").strip())
-    token = getpass.getpass("Токен Telegram-бота от BotFather: ").strip()
-    if owner <= 0 or not re.fullmatch(r"\d+:[\w-]{20,}", token):
-        raise ValueError("Неверный ID или формат токена")
-    if (
-        input("Сессия Playerok · Enter для строки cookies или 2 для файла: ").strip()
-        == "2"
-    ):
-        data = read_export(
-            input("Путь к файлу Netscape или RTF на Mac: ").strip().strip('"')
+    while True:
+        raw = (
+            input("Ваш числовой Telegram ID: ")
+            .strip()
+            .strip("\ufeff\u200b\u200e\u200f")
+            .strip()
         )
-    else:
-        data = cookies(getpass.getpass("Cookie: token=…; refresh=… (скрытый ввод): "))
+        if re.fullmatch(r"[0-9]{1,16}", raw) and 0 < int(raw) < 2**52:
+            owner = int(raw)
+            break
+        console.print("[yellow]Введите личный Telegram ID цифрами без пробелов и @.[/]")
+    console.print("Введите токен бота от BotFather. При вводе символы не отображаются.")
+    while True:
+        token = hidden("Токен Telegram-бота: ")
+        if re.fullmatch(r"[0-9]+:[a-zA-Z0-9_-]{20,}", token):
+            break
+        console.print(
+            "[yellow]Неверный формат токена. Вставьте токен целиком, включая цифры и двоеточие.[/]"
+        )
+    while True:
+        choice = input(
+            "Сессия Playerok · Enter для строки cookies или 2 для файла: "
+        ).strip()
+        try:
+            if choice == "2":
+                path = (
+                    input("Путь к файлу Netscape или RTF на Mac: ").strip().strip('"')
+                )
+                data = read_export(path)
+            elif choice in ("", "1"):
+                data = cookies(hidden("Cookie: token=…; refresh=… (скрытый ввод): "))
+            else:
+                console.print("[yellow]Нажмите Enter или введите 2.[/]")
+                continue
+        except (OSError, subprocess.SubprocessError, UnicodeError):
+            console.print(
+                "[yellow]Не удалось прочитать файл cookies. Проверьте путь, права и кодировку UTF-8.[/]"
+            )
+            continue
+        except ValueError:
+            console.print(
+                "[yellow]Проверьте cookies Playerok. Для строки нужны непустые token и refresh, для файла — действующая cookie token.[/]"
+            )
+            continue
+        break
     private_write(STATE / "session.cookies", data)
     private_write(STATE / "config.json", json.dumps({"owner": owner, "token": token}))
     console.print("[green]Готово.[/] Откройте личный чат бота и отправьте /menu.")
