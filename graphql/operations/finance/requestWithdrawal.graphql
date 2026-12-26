@@ -1,0 +1,6 @@
+mutation requestWithdrawal($input: CreateWithdrawalTransactionInput!) {
+  requestWithdrawal(input: $input) {
+    ...RegularTransaction
+    __typename
+  }
+}

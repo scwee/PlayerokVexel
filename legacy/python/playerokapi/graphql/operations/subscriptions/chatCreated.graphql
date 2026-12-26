@@ -1,0 +1,6 @@
+subscription chatCreated($filter: ChatFilter) {
+  chatCreated(filter: $filter) {
+    ...RegularChat
+    __typename
+  }
+}

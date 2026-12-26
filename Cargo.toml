@@ -1,0 +1,40 @@
+[package]
+name = "playerok-sdk"
+version = "0.3.0"
+edition = "2024"
+license = "MIT"
+description = "Unofficial async Playerok GraphQL client"
+include = ["/src/**", "/build.rs", "/graphql/**", "/benches/**", "/examples/**", "/tests/**", "/LICENSE", "/README.md", "/PERFORMANCE.md", "/Cargo.lock", "!.DS_Store"]
+
+[features]
+sqlite = ["dep:rusqlite"]
+
+[dependencies]
+httpdate = "1"
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls","http2","json","multipart","gzip"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = {version="1",features=["raw_value","arbitrary_precision"]}
+rust_decimal = { version="1", features=["serde-arbitrary-precision"] }
+thiserror = "2"
+tracing = "0.1"
+rusqlite = { version="0.37", features=["bundled"], optional=true }
+async-stream = "0.3"
+futures-util = "0.3"
+sha2 = "0.10"
+rand = "0.9"
+uuid = {version="1",features=["v4"]}
+
+[build-dependencies]
+serde_json = "1"
+sha2 = "0.10"
+
+[dev-dependencies]
+criterion = "0.5"
+axum = {version="0.8",features=["ws","multipart"]}
+tempfile = "3"
+
+[[bench]]
+name = "pages"
+harness = false

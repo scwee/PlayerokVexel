@@ -1,0 +1,11 @@
+fragment GamePageCategoryFragment on GameCategory {
+  id
+  slug
+  name
+  options {
+    ...RegularGameCategoryOption
+    __typename
+  }
+  useCustomObtaining
+  __typename
+}

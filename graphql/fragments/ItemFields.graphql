@@ -1,0 +1,45 @@
+fragment ItemFields on Item {
+  id
+  slug
+  name
+  description
+  rawPrice
+  price
+  attributes
+  status
+  priorityPosition
+  sellerType
+  feeMultiplier
+  user {
+    ...ItemUser
+    __typename
+  }
+  buyer {
+    ...ItemUser
+    __typename
+  }
+  attachments(showForbiddenImage: $showForbiddenImage) {
+    ...PartialFile
+    __typename
+  }
+  isAutomated
+  isAttachmentsForbidden
+  category {
+    ...RegularGameCategory
+    __typename
+  }
+  game {
+    ...RegularGameProfile
+    __typename
+  }
+  comment
+  dataFields {
+    ...GameCategoryDataFieldWithValue
+    __typename
+  }
+  obtainingType {
+    ...GameCategoryObtainingType
+    __typename
+  }
+  __typename
+}

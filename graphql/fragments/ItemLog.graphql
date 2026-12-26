@@ -1,0 +1,10 @@
+fragment ItemLog on ItemLog {
+  id
+  event
+  createdAt
+  user {
+    ...UserEdgeNode
+    __typename
+  }
+  __typename
+}

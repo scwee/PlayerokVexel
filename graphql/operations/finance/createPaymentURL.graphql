@@ -1,0 +1,3 @@
+mutation createPaymentURL($input: CreateDepositTransactionInput!) {
+  createPaymentURL(input: $input)
+}

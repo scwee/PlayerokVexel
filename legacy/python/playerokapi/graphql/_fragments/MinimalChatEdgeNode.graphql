@@ -1,0 +1,17 @@
+fragment MinimalChatEdgeNode on Chat {
+  id
+  type
+  status
+  unreadMessagesCounter
+  bookmarked
+  lastMessage {
+    ...MinimalLastChatMessageFields
+    __typename
+  }
+  participants {
+    ...ChatParticipant
+    ...UserFragmentVipStatusFragment @include(if: $hasSupportAccess)
+    __typename
+  }
+  __typename
+}

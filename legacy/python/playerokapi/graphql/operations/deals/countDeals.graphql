@@ -1,0 +1,3 @@
+query countDeals($filter: ItemDealFilter!) {
+  countDeals(filter: $filter)
+}

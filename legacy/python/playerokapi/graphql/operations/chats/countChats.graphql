@@ -1,0 +1,3 @@
+query countChats($filter: ChatFilter) {
+  countChats(filter: $filter)
+}

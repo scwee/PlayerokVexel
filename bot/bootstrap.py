@@ -1,0 +1,105 @@
+"""Install the local Python frontend and its private Rust worker."""
+
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+from vexel.banner import display
+
+BOT = Path(__file__).resolve().parent
+ROOT = BOT.parent
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--build-only", action="store_true")
+    args = parser.parse_args()
+    if not (3, 10) <= sys.version_info[:2] <= (3, 13):
+        sys.exit("Use Python 3.10–3.13")
+    os.umask(0o077)
+    env = BOT / ".venv"
+    python = env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    binary = "vexel-bridge.exe" if os.name == "nt" else "vexel-bridge"
+    with display() as (draw, active):
+
+        def step(n, title, cmd, cwd=ROOT):
+            status = f"[{n}/5] {title}"
+            draw(status)
+            if not active:
+                subprocess.run(cmd, cwd=cwd, check=True)
+                return
+            with tempfile.TemporaryFile() as output:
+                with subprocess.Popen(
+                    cmd, cwd=cwd, stdout=output, stderr=subprocess.STDOUT
+                ) as proc:
+                    start = time.monotonic()
+                    try:
+                        while proc.poll() is None:
+                            elapsed = time.monotonic() - start
+                            spinner = "|/-\\"[int(elapsed * 8) % 4]
+                            draw(f"{spinner}  {status}   {int(elapsed)}s")
+                            time.sleep(0.1)
+                    except BaseException:
+                        proc.terminate()
+                        raise
+                    if proc.returncode:
+                        output.seek(max(0, output.tell() - 4096))
+                        print(output.read().decode(errors="replace"), flush=True)
+                        sys.exit(f"Ошибка установки · {status}")
+
+        step(1, "Проверка Rust", ["cargo", "--version"])
+        step(2, "Окружение Python", [sys.executable, "-m", "venv", "--copies", env])
+        step(
+            3,
+            "aiogram + Rich",
+            [
+                python,
+                "-m",
+                "pip",
+                "install",
+                "--disable-pip-version-check",
+                "--no-cache-dir",
+                "--quiet",
+                "-r",
+                BOT / "requirements.txt",
+            ],
+        )
+        step(
+            4,
+            "Сборка Rust SDK",
+            [
+                "cargo",
+                "build",
+                "--release",
+                "--locked",
+                "--manifest-path",
+                BOT / "bridge/Cargo.toml",
+                "--target-dir",
+                ROOT / "target",
+            ],
+        )
+        runtime = BOT / ".runtime"
+        runtime.mkdir(exist_ok=True)
+        temp = runtime / (binary + ".new")
+        shutil.copy2(ROOT / "target/release" / binary, temp)
+        temp.replace(runtime / binary)
+        step(
+            5,
+            "Локальные тесты",
+            [python, "-m", "unittest", "discover", "-s", "tests"],
+            BOT,
+        )
+        draw("Playerok Vexel  /  Готово", final=True)
+    if not args.build_only:
+        os.environ["VEXEL_BANNER_SHOWN"] = "1"
+        os.chdir(BOT)
+        os.execv(str(python), [str(python), "-m", "vexel", "run"])
+
+
+if __name__ == "__main__":
+    main()

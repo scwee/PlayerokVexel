@@ -1,0 +1,5 @@
+fragment RegularForeignItem on ForeignItem {
+  ...ItemFields
+  postModerationCheckedAt
+  __typename
+}

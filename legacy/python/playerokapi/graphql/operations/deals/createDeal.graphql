@@ -1,0 +1,6 @@
+mutation createDeal($input: CreateItemDealInput!) {
+  createDeal(input: $input) {
+    ...RegularTransaction
+    __typename
+  }
+}

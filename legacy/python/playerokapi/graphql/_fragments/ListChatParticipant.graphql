@@ -1,0 +1,10 @@
+fragment ListChatParticipant on UserFragment {
+  id
+  username
+  avatarURL
+  isOnline
+  role
+  isBlocked
+  isVip
+  __typename
+}

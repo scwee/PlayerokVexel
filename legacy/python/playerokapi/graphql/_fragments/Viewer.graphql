@@ -1,0 +1,32 @@
+fragment Viewer on User {
+  id
+  username
+  email
+  role
+  hasFrozenBalance
+  supportChatId
+  systemChatId
+  unreadChatsCounter
+  isBlocked
+  isBlockedFor
+  isFundsProtectionActive
+  createdAt
+  lastItemCreatedAt
+  hasConfirmedPhoneNumber
+  canPublishItems
+  chosenVerifiedCard {
+    ...MinimalUserBankCard
+    __typename
+  }
+  balance {
+    value
+    __typename
+  }
+  profile {
+    id
+    avatarURL
+    testimonialCounter
+    __typename
+  }
+  __typename
+}

@@ -1,0 +1,35 @@
+fragment ForeignItemEdgeNode on ForeignItemProfile {
+  id
+  slug
+  priority
+  status
+  name
+  price
+  rawPrice
+  sellerType
+  attachment(showForbiddenImage: $showForbiddenImage) {
+    ...PartialFile
+    __typename
+  }
+  isAttachmentsForbidden
+  user {
+    ...UserItemEdgeNode
+    __typename
+  }
+  game {
+    name
+    __typename
+  }
+  category {
+    name
+    __typename
+  }
+  approvalDate
+  priorityPosition
+  createdAt
+  viewsCounter
+  dealsCounter
+  feeMultiplier
+  isAutomated
+  __typename
+}

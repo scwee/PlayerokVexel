@@ -1,0 +1,10 @@
+fragment UserVipStatusFragment on User {
+  isVip
+  vipLog {
+    adminUsername
+    createdAt
+    event
+    __typename
+  }
+  __typename
+}

@@ -1,0 +1,5 @@
+fragment RegularUserProfile on UserProfile {
+  ...RegularUser
+  ...RegularUserFragment
+  __typename
+}

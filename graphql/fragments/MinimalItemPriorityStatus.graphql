@@ -1,0 +1,13 @@
+fragment MinimalItemPriorityStatus on ItemPriorityStatus {
+  id
+  price
+  name
+  type
+  period
+  priceRange {
+    min
+    max
+    __typename
+  }
+  __typename
+}

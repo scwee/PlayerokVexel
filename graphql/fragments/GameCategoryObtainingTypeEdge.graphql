@@ -1,0 +1,8 @@
+fragment GameCategoryObtainingTypeEdge on GameCategoryObtainingTypeEdge {
+  cursor
+  node {
+    ...GameCategoryObtainingType
+    __typename
+  }
+  __typename
+}

@@ -1,0 +1,5 @@
+fragment PartialFile on File {
+  id
+  url
+  __typename
+}

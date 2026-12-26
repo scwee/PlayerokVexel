@@ -1,0 +1,6 @@
+subscription itemCreated($filter: ItemFilter!, $showForbiddenImage: Boolean) {
+  itemCreated(filter: $filter) {
+    ...RegularItem
+    __typename
+  }
+}

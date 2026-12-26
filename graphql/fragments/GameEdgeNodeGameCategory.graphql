@@ -1,0 +1,6 @@
+fragment GameEdgeNodeGameCategory on GameCategory {
+  id
+  slug
+  name
+  __typename
+}

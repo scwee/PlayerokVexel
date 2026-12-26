@@ -1,0 +1,10 @@
+fragment RegularItemWithUserVipStatus on Item {
+  ...RegularMyItem
+  ...RegularForeignItem
+  user {
+    ...ItemUser
+    ...UserFragmentVipStatusFragment @include(if: $hasSupportAccess)
+    __typename
+  }
+  __typename
+}

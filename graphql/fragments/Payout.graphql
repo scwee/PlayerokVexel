@@ -1,0 +1,17 @@
+fragment Payout on Payout {
+  id
+  status
+  completedAt
+  to
+  ipAddress
+  value
+  remoteId
+  paymentGateway
+  providerId
+  createdAt
+  creator {
+    ...UserEdgeNode
+    __typename
+  }
+  __typename
+}

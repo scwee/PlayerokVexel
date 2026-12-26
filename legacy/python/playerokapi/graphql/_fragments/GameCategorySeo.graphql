@@ -1,0 +1,11 @@
+fragment GameCategorySeo on GameCategorySeo {
+  id
+  seoText
+  metaTitle
+  metaDescription
+  metaKeywords
+  metaRobots
+  metaLang
+  metaViewport
+  __typename
+}

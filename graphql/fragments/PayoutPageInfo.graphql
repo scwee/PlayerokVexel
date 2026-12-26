@@ -1,0 +1,7 @@
+fragment PayoutPageInfo on PayoutPageInfo {
+  startCursor
+  endCursor
+  hasPreviousPage
+  hasNextPage
+  __typename
+}

@@ -1,0 +1,6 @@
+query chat($id: UUID!, $hasSupportAccess: Boolean!) {
+  chat(id: $id) {
+    ...RegularChatWithUserVipStatus
+    __typename
+  }
+}

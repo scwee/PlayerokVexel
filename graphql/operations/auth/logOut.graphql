@@ -1,0 +1,7 @@
+mutation logOut {
+  logOut {
+    status
+    statusCode
+    __typename
+  }
+}

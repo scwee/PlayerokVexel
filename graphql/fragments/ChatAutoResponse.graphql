@@ -1,0 +1,14 @@
+fragment ChatAutoResponse on ChatAutoResponse {
+  id
+  parentQuestionId
+  question
+  answer
+  createdAt
+  sequence
+  trigger
+  parentQuestion {
+    ...ChatAutoResponseParentQuestion
+    __typename
+  }
+  __typename
+}

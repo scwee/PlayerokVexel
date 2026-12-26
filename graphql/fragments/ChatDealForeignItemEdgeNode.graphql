@@ -1,0 +1,23 @@
+fragment ChatDealForeignItemEdgeNode on ForeignItemProfile {
+  id
+  slug
+  priority
+  status
+  name
+  price
+  rawPrice
+  sellerType
+  attachment {
+    ...PartialFile
+    __typename
+  }
+  user {
+    ...UserItemEdgeNode
+    __typename
+  }
+  approvalDate
+  priorityPosition
+  createdAt
+  feeMultiplier
+  __typename
+}

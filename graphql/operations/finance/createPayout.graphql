@@ -1,0 +1,6 @@
+mutation createPayout($input: CreatePayoutInput!) {
+  createPayout(input: $input) {
+    ...Payout
+    __typename
+  }
+}

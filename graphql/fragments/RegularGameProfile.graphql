@@ -1,0 +1,11 @@
+fragment RegularGameProfile on GameProfile {
+  id
+  name
+  type
+  slug
+  logo {
+    ...PartialFile
+    __typename
+  }
+  __typename
+}

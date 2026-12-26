@@ -1,0 +1,11 @@
+query viewerBalance {
+  viewer {
+    id
+    role
+    balance {
+      ...RegularUserBalance
+      __typename
+    }
+    __typename
+  }
+}

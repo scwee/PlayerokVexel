@@ -1,0 +1,9 @@
+fragment RegularUserBalance on UserBalance {
+  id
+  value
+  frozen
+  available
+  withdrawable
+  pendingIncome
+  __typename
+}

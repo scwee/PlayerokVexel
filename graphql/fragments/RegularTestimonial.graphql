@@ -1,0 +1,25 @@
+fragment RegularTestimonial on Testimonial {
+  id
+  status
+  text
+  rating
+  createdAt
+  updatedAt
+  deal {
+    ...RegularItemDealProfile
+    __typename
+  }
+  creator {
+    ...RegularUserFragment
+    __typename
+  }
+  moderator {
+    ...RegularUserFragment
+    __typename
+  }
+  user {
+    ...RegularUserFragment
+    __typename
+  }
+  __typename
+}

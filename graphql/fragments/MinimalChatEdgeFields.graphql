@@ -1,0 +1,8 @@
+fragment MinimalChatEdgeFields on ChatEdge {
+  cursor
+  node {
+    ...MinimalChatEdgeNode
+    __typename
+  }
+  __typename
+}

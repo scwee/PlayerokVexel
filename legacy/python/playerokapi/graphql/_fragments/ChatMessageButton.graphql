@@ -1,0 +1,6 @@
+fragment ChatMessageButton on ChatMessageButton {
+  type
+  url
+  text
+  __typename
+}

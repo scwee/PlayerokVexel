@@ -1,0 +1,5 @@
+fragment ChatAutoResponseParentQuestion on ChatAutoResponse {
+  id
+  question
+  __typename
+}

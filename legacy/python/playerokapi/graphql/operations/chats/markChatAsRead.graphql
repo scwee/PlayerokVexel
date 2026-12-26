@@ -1,0 +1,6 @@
+mutation markChatAsRead($input: MarkChatAsReadInput!) {
+  markChatAsRead(input: $input) {
+    ...RegularChat
+    __typename
+  }
+}

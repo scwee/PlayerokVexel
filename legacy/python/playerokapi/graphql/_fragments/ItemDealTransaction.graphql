@@ -1,0 +1,12 @@
+fragment ItemDealTransaction on Transaction {
+  id
+  operation
+  direction
+  providerId
+  status
+  value
+  createdAt
+  paymentMethodId
+  statusExpirationDate
+  __typename
+}

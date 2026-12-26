@@ -1,0 +1,5 @@
+fragment GameCategoryProps on GameCategoryPropsObjectType {
+  minTestimonials
+  minTestimonialsForSeller
+  __typename
+}

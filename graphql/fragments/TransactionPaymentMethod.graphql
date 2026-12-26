@@ -1,0 +1,19 @@
+fragment TransactionPaymentMethod on TransactionPaymentMethod {
+  id
+  name
+  fee
+  providerId
+  account {
+    ...RegularTransactionProviderAccount
+    __typename
+  }
+  props {
+    ...TransactionProviderPropsFragment
+    __typename
+  }
+  limits {
+    ...ProviderLimits
+    __typename
+  }
+  __typename
+}

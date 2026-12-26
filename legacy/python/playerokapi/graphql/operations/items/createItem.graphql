@@ -1,0 +1,6 @@
+mutation createItem($input: CreateItemInput!, $attachments: [Upload!], $showForbiddenImage: Boolean) {
+  createItem(input: $input, attachments: $attachments) {
+    ...RegularItem
+    __typename
+  }
+}

@@ -1,0 +1,17 @@
+fragment TestimonialItemProfile on ItemProfile {
+  id
+  slug
+  priority
+  status
+  name
+  price
+  rawPrice
+  approvalDate
+  createdAt
+  sellerType
+  attachment {
+    ...PartialFile
+    __typename
+  }
+  __typename
+}

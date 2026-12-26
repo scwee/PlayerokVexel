@@ -1,0 +1,12 @@
+fragment PayoutList on PayoutList {
+  edges {
+    ...PayoutEdge
+    __typename
+  }
+  pageInfo {
+    ...PayoutPageInfo
+    __typename
+  }
+  totalCount
+  __typename
+}

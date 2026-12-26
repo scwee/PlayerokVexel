@@ -1,0 +1,17 @@
+query chatMessages($hasSupportAccess: Boolean!, $pagination: Pagination, $filter: ChatMessageFilter, $showForbiddenImage: Boolean) {
+  chatMessages(pagination: $pagination, filter: $filter) {
+    edges {
+      ...ChatMessageEdgeFields
+      __typename
+    }
+    pageInfo {
+      startCursor
+      endCursor
+      hasPreviousPage
+      hasNextPage
+      __typename
+    }
+    totalCount
+    __typename
+  }
+}

@@ -1,0 +1,5 @@
+fragment ChatBulkMessageStats on ChatBulkMessageStats {
+  completed
+  total
+  __typename
+}

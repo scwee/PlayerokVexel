@@ -1,0 +1,35 @@
+fragment ChatBulkMessage on ChatBulkMessage {
+  id
+  text
+  createdAt
+  startedAt
+  finishedAt
+  sendAfter
+  queueStatus
+  stats {
+    ...ChatBulkMessageStats
+    __typename
+  }
+  buttons {
+    ...ChatMessageButton
+    __typename
+  }
+  admin {
+    ...RegularUserFragment
+    __typename
+  }
+  file {
+    ...PartialFile
+    __typename
+  }
+  game {
+    ...RegularGame
+    __typename
+  }
+  selector {
+    audience
+    otherSelections
+    __typename
+  }
+  __typename
+}

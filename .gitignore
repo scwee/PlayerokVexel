@@ -1,0 +1,43 @@
+# Build and development environments
+target/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+.coverage
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log
+*.bak
+
+# Local credentials, exports and seller data
+.env
+.env.*
+!.env.example
+*.cookies
+*.sqlite*
+*.db
+*.db-*
+*.pem
+*.key
+*.p12
+*.rtf
+*.txt
+!bot/requirements.txt
+!bot/vexel/banner.txt
+/bot/state/
+/bot/.runtime/
+/bot/config.json
+/config.json
+**/cookies*.json
+**/secrets*.json
+**/session.json
+
+# Private working notes and migration reports
+/context.md
+/legacy/python/*.md

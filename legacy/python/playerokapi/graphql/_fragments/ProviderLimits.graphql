@@ -1,0 +1,11 @@
+fragment ProviderLimits on ProviderLimits {
+  incoming {
+    ...ProviderLimitRange
+    __typename
+  }
+  outgoing {
+    ...ProviderLimitRange
+    __typename
+  }
+  __typename
+}

@@ -1,0 +1,8 @@
+fragment GameCategoryDataFieldEdge on GameCategoryDataFieldEdge {
+  cursor
+  node {
+    ...MinimalGameCategoryDataField
+    __typename
+  }
+  __typename
+}

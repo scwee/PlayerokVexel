@@ -1,0 +1,15 @@
+fragment StatusPaymentTransaction on Transaction {
+  id
+  operation
+  direction
+  providerId
+  status
+  statusDescription
+  statusExpirationDate
+  value
+  props {
+    paymentURL
+    __typename
+  }
+  __typename
+}

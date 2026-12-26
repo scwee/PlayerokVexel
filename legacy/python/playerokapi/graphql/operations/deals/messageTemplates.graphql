@@ -1,0 +1,17 @@
+query messageTemplates($pagination: Pagination, $sort: Sort, $filter: MessageTemplateFilter!) {
+  messageTemplates(pagination: $pagination, sort: $sort, filter: $filter) {
+    edges {
+      ...MessageTemplateEdgeFields
+      __typename
+    }
+    pageInfo {
+      startCursor
+      endCursor
+      hasPreviousPage
+      hasNextPage
+      __typename
+    }
+    totalCount
+    __typename
+  }
+}

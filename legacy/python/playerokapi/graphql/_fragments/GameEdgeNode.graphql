@@ -1,0 +1,17 @@
+fragment GameEdgeNode on Game {
+  id
+  slug
+  name
+  type
+  isNew
+  logo {
+    ...RegularFile
+    __typename
+  }
+  categories {
+    ...GameEdgeNodeGameCategory
+    __typename
+  }
+  createdAt
+  __typename
+}

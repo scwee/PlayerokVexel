@@ -1,0 +1,6 @@
+fragment MinimalUserFragment on UserFragment {
+  id
+  username
+  role
+  __typename
+}

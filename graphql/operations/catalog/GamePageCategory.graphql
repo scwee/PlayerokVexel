@@ -1,0 +1,10 @@
+query GamePageCategory($id: UUID, $slug: String) {
+  gameCategory(id: $id, slug: $slug) {
+    ...GamePageCategoryFragment
+    seo {
+      ...GameCategorySeo
+      __typename
+    }
+    __typename
+  }
+}

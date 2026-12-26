@@ -1,0 +1,5 @@
+fragment RegularUserFragmentDepositsStats on UserFragmentDepositsStats {
+  total
+  finished
+  __typename
+}

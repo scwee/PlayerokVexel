@@ -1,0 +1,8 @@
+fragment ChatAutoResponseEdgeFields on ChatAutoResponseEdge {
+  cursor
+  node {
+    ...ChatAutoResponse
+    __typename
+  }
+  __typename
+}

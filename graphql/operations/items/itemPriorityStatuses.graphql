@@ -1,0 +1,6 @@
+query itemPriorityStatuses($price: NonNegativeFloat!, $itemId: UUID) {
+  itemPriorityStatuses(price: $price, itemId: $itemId) {
+    ...MinimalItemPriorityStatus
+    __typename
+  }
+}

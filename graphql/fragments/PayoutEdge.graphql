@@ -1,0 +1,8 @@
+fragment PayoutEdge on PayoutEdge {
+  cursor
+  node {
+    ...Payout
+    __typename
+  }
+  __typename
+}

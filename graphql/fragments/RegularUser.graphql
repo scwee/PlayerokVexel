@@ -1,0 +1,27 @@
+fragment RegularUser on User {
+  id
+  isBlocked
+  isVerified
+  isBlockedFor
+  isFundsProtectionActive
+  hasFrozenBalance
+  username
+  email
+  role
+  balance {
+    ...RegularUserBalance
+    __typename
+  }
+  profile {
+    ...RegularUserFragment
+    __typename
+  }
+  stats {
+    ...RegularUserStats
+    __typename
+  }
+  hasEnabledNotifications
+  supportChatId
+  systemChatId
+  __typename
+}

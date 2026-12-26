@@ -1,0 +1,11 @@
+[package]
+name = "vexel-bridge"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+playerok-sdk = { path = "../..", features = ["sqlite"] }
+tokio = { version = "1", features = ["full"] }
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+serde = "1"

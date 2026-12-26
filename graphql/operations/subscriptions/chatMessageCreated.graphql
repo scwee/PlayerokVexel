@@ -1,0 +1,6 @@
+subscription chatMessageCreated($filter: ChatMessageWSFilter!, $showForbiddenImage: Boolean) {
+  chatMessageCreated(filter: $filter) {
+    ...RegularChatMessage
+    __typename
+  }
+}

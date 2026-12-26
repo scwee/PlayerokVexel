@@ -1,0 +1,11 @@
+mutation removeChatMessage($id: UUID!) {
+  removeChatMessage(id: $id) {
+    id
+    deletedAt
+    moderator {
+      ...UserEdgeNode
+      __typename
+    }
+    __typename
+  }
+}

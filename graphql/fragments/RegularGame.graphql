@@ -1,0 +1,23 @@
+fragment RegularGame on Game {
+  id
+  slug
+  name
+  tags
+  description
+  type
+  isNew
+  logo {
+    ...RegularFile
+    __typename
+  }
+  banner {
+    ...RegularFile
+    __typename
+  }
+  categories {
+    ...RegularGameCategory
+    __typename
+  }
+  createdAt
+  __typename
+}

@@ -1,0 +1,4 @@
+fragment ItemDealProps on ItemDealProps {
+  autoConfirmPeriod
+  __typename
+}

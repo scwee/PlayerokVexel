@@ -1,0 +1,6 @@
+query viewerHasEnabledNotifications {
+  viewer {
+    ...ViewerHasEnabledNotifications
+    __typename
+  }
+}

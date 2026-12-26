@@ -1,0 +1,9 @@
+fragment MessageTemplateGroup on MessageTemplateGroup {
+  id
+  type
+  title
+  createdAt
+  sequence
+  templatesCounter
+  __typename
+}

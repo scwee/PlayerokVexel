@@ -1,0 +1,6 @@
+subscription userUpdated($userId: UUID) {
+  userUpdated(userId: $userId) {
+    ...PartialUserProfile
+    __typename
+  }
+}

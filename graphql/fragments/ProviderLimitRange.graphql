@@ -1,0 +1,5 @@
+fragment ProviderLimitRange on ProviderLimitRange {
+  min
+  max
+  __typename
+}

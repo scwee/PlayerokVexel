@@ -1,0 +1,15 @@
+fragment GameCategoryDataFieldList on GameCategoryDataFieldList {
+  edges {
+    ...GameCategoryDataFieldEdge
+    __typename
+  }
+  pageInfo {
+    startCursor
+    endCursor
+    hasPreviousPage
+    hasNextPage
+    __typename
+  }
+  totalCount
+  __typename
+}

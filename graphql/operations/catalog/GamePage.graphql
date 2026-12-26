@@ -1,0 +1,6 @@
+query GamePage($id: UUID, $slug: String) {
+  game(id: $id, slug: $slug) {
+    ...GamePageFragment
+    __typename
+  }
+}

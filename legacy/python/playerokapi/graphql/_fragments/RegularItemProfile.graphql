@@ -1,0 +1,5 @@
+fragment RegularItemProfile on ItemProfile {
+  ...RegularMyItemProfile
+  ...RegularForeignItemProfile
+  __typename
+}

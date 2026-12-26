@@ -1,0 +1,43 @@
+fragment RegularChatWithUserVipStatus on Chat {
+  id
+  type
+  unreadMessagesCounter
+  bookmarked
+  isTextingAllowed
+  owner {
+    ...ChatParticipant
+    __typename
+  }
+  agent {
+    ...ChatParticipant
+    __typename
+  }
+  participants {
+    ...ChatParticipant
+    ...UserFragmentVipStatusFragment @include(if: $hasSupportAccess)
+    __typename
+  }
+  deals {
+    ...ChatActiveItemDeal
+    item {
+      ...ChatDealMyItemEdgeNode
+      ...ChatDealForeignItemEdgeNode
+      user {
+        ...UserItemEdgeNode
+        ...UserFragmentVipStatusFragment @include(if: $hasSupportAccess)
+        __typename
+      }
+      __typename
+    }
+    user {
+      ...RegularUserFragment
+      ...UserFragmentVipStatusFragment @include(if: $hasSupportAccess)
+      __typename
+    }
+    __typename
+  }
+  status
+  startedAt
+  finishedAt
+  __typename
+}

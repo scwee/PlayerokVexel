@@ -1,0 +1,6 @@
+mutation updateChatMessage($input: UpdateChatMessageInput!, $showForbiddenImage: Boolean) {
+  updateChatMessage(input: $input) {
+    ...RegularChatMessage
+    __typename
+  }
+}

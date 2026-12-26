@@ -1,0 +1,14 @@
+services:
+  vexel:
+    build: .
+    restart: unless-stopped
+    init: true
+    environment:
+      VEXEL_REPO: "${VEXEL_REPO:-}"
+    volumes:
+      - vexel-data:/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+volumes:
+  vexel-data:

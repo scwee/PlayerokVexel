@@ -1,0 +1,17 @@
+query chats($pagination: Pagination, $filter: ChatFilter, $hasSupportAccess: Boolean!) {
+  chats(pagination: $pagination, filter: $filter) {
+    edges {
+      ...MinimalChatEdgeFields
+      __typename
+    }
+    pageInfo {
+      startCursor
+      endCursor
+      hasPreviousPage
+      hasNextPage
+      __typename
+    }
+    totalCount
+    __typename
+  }
+}

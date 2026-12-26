@@ -1,0 +1,15 @@
+fragment GameList on GameList {
+  edges {
+    ...GameEdgeFields
+    __typename
+  }
+  pageInfo {
+    startCursor
+    endCursor
+    hasPreviousPage
+    hasNextPage
+    __typename
+  }
+  totalCount
+  __typename
+}

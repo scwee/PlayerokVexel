@@ -1,0 +1,24 @@
+fragment RegularTransactionProvider on TransactionProvider {
+  id
+  name
+  fee
+  minFeeAmount
+  description
+  account {
+    ...RegularTransactionProviderAccount
+    __typename
+  }
+  props {
+    ...TransactionProviderPropsFragment
+    __typename
+  }
+  limits {
+    ...ProviderLimits
+    __typename
+  }
+  paymentMethods {
+    ...TransactionPaymentMethod
+    __typename
+  }
+  __typename
+}

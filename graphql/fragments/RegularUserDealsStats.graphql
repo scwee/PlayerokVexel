@@ -1,0 +1,14 @@
+fragment RegularUserDealsStats on UserDealsStats {
+  incoming {
+    total
+    finished
+    __typename
+  }
+  outgoing {
+    total
+    finished
+    automatedTotal
+    __typename
+  }
+  __typename
+}

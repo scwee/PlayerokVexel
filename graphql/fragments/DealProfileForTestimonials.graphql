@@ -1,0 +1,10 @@
+fragment DealProfileForTestimonials on ItemDealProfile {
+  id
+  direction
+  status
+  item {
+    ...TestimonialItemProfile
+    __typename
+  }
+  __typename
+}

@@ -1,0 +1,7 @@
+query user($id: UUID, $username: String, $hasSupportAccess: Boolean!) {
+  user(id: $id, username: $username) {
+    ...RegularUserProfile
+    ...UserVipStatusFragment @include(if: $hasSupportAccess)
+    __typename
+  }
+}

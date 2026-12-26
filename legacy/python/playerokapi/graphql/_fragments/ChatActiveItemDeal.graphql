@@ -1,0 +1,20 @@
+fragment ChatActiveItemDeal on ItemDealProfile {
+  id
+  direction
+  status
+  hasProblem
+  testimonial {
+    id
+    rating
+    __typename
+  }
+  item {
+    ...ChatDealItemEdgeNode
+    __typename
+  }
+  user {
+    ...RegularUserFragment
+    __typename
+  }
+  __typename
+}

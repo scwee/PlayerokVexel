@@ -1,0 +1,8 @@
+fragment ItemDealEdgeFields on ItemDealEdge {
+  cursor
+  node {
+    ...ItemDealEdgeNodeFields
+    __typename
+  }
+  __typename
+}

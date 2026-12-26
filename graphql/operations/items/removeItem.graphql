@@ -1,0 +1,6 @@
+mutation removeItem($id: UUID!, $showForbiddenImage: Boolean) {
+  removeItem(id: $id) {
+    ...RegularItem
+    __typename
+  }
+}

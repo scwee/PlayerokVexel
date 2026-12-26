@@ -1,0 +1,6 @@
+fragment RegularGameCategoryProfile on GameCategoryProfile {
+  id
+  slug
+  name
+  __typename
+}

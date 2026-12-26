@@ -1,0 +1,8 @@
+fragment ChatMessageEdgeFields on ChatMessageEdge {
+  cursor
+  node {
+    ...RegularChatMessageWithUserVipStatus
+    __typename
+  }
+  __typename
+}

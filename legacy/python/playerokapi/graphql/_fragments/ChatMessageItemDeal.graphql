@@ -1,0 +1,75 @@
+fragment ChatMessageItemDeal on ItemDeal {
+  id
+  direction
+  status
+  statusDescription
+  hasProblem
+  user {
+    ...ChatParticipant
+    __typename
+  }
+  testimonial {
+    ...ChatMessageDealTestimonial
+    __typename
+  }
+  item {
+    id
+    name
+    price
+    slug
+    rawPrice
+    sellerType
+    user {
+      ...ChatParticipant
+      __typename
+    }
+    category {
+      id
+      __typename
+    }
+    attachments(showForbiddenImage: $showForbiddenImage) {
+      ...PartialFile
+      __typename
+    }
+    isAttachmentsForbidden
+    comment
+    dataFields {
+      ...GameCategoryDataFieldWithValue
+      __typename
+    }
+    obtainingType {
+      ...GameCategoryObtainingType
+      __typename
+    }
+    __typename
+  }
+  obtainingFields {
+    ...GameCategoryDataFieldWithValue
+    __typename
+  }
+  automationObtainingFields {
+    ...ItemDealAutomationObtainingField
+    __typename
+  }
+  chat {
+    id
+    type
+    __typename
+  }
+  transaction {
+    id
+    statusExpirationDate
+    __typename
+  }
+  statusExpirationDate
+  commentFromBuyer
+  gameCategoryWarnings {
+    ...ItemDealWarningFragment
+    __typename
+  }
+  obtainingTypeWarnings {
+    ...ItemDealWarningFragment
+    __typename
+  }
+  __typename
+}

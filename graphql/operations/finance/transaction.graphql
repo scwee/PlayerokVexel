@@ -1,0 +1,6 @@
+query transaction($id: UUID!) {
+  transaction(id: $id) {
+    ...RegularTransaction
+    __typename
+  }
+}

@@ -1,0 +1,13 @@
+fragment ChatUpdatedFields on Chat {
+  id
+  unreadMessagesCounter
+  isTextingAllowed
+  lastMessage {
+    ...LastChatMessageFields
+    __typename
+  }
+  status
+  startedAt
+  finishedAt
+  __typename
+}
