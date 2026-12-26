@@ -157,11 +157,7 @@ def frame(t, width=80, height=28, status="", color=False):
 
 
 def interactive():
-    if (
-        not sys.stdout.isatty()
-        or os.getenv("TERM") == "dumb"
-        or os.getenv("VEXEL_STATIC")
-    ):
+    if not sys.stdout.isatty() or os.getenv("TERM") == "dumb":
         return False
     if os.name == "nt":
         import ctypes
@@ -178,21 +174,35 @@ def interactive():
 
 @contextmanager
 def display():
-    active = interactive()
-    lines = 0
+    terminal = interactive()
+    active = terminal and not os.getenv("VEXEL_STATIC")
+    printed = False
     previous = []
     start = time.monotonic()
-    size = shutil.get_terminal_size()
+    size = None
 
     def draw(status="", final=False):
-        nonlocal lines, previous
+        nonlocal printed, previous, size
         if not active:
-            if not lines:
+            if not printed:
                 print("\n".join(frame(1.95)), flush=True)
-                lines = 1
+                printed = True
             if status:
                 print(status, flush=True)
             return
+        # Prefer the live PTY dimensions over stale LINES/COLUMNS after reattaching.
+        try:
+            current = os.get_terminal_size(sys.stdout.fileno())
+        except OSError:
+            current = shutil.get_terminal_size()
+        if not current.columns or not current.lines:
+            current = shutil.get_terminal_size()
+        parts = []
+        if current != size:
+            if size is not None:
+                parts.append("\033[2J\033[H")
+            size = current
+            previous = []
         t = time.monotonic() - start
         content = frame(
             1.95 if final else t,
@@ -201,20 +211,20 @@ def display():
             status,
             "NO_COLOR" not in os.environ,
         )
-        cursor = f"\033[{lines}A" if lines else ""
-        # Skip unchanged rows over slow SSH connections.
-        parts = [cursor]
-        for index, line in enumerate(content):
-            if index < len(previous) and previous[index] == line:
-                parts.append("\033[1B")
-            else:
-                parts.append("\r\033[2K" + line + "\n")
+        # Redraw in place even if screen or SSH moved the cursor between frames.
+        for row, line in enumerate(content, 1):
+            if row > len(previous) or line != previous[row - 1]:
+                parts.append(f"\033[{row};1H\033[2K{line}")
+        for row in range(len(content) + 1, len(previous) + 1):
+            parts.append(f"\033[{row};1H\033[2K")
+        parts.append(f"\033[{min(len(content) + 1, size.lines)};1H")
         sys.stdout.write("".join(parts))
         previous = content
         sys.stdout.flush()
-        lines = len(content)
 
     try:
+        if terminal:
+            sys.stdout.write("\033[2J\033[H")
         if active:
             sys.stdout.write("\033[?25l")
             while time.monotonic() - start < 1.85:

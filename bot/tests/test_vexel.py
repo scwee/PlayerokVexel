@@ -240,6 +240,54 @@ class Scenario(unittest.IsolatedAsyncioTestCase):
 
 
 class Banner(unittest.TestCase):
+    def test_clear_once_before_first_frame(self):
+        from io import StringIO
+        from vexel import banner
+
+        for terminal, static in [(True, ""), (True, "1"), (False, "")]:
+            with (
+                patch.object(banner, "interactive", return_value=terminal),
+                patch.dict("os.environ", VEXEL_STATIC=static),
+                patch.object(banner.time, "monotonic", side_effect=[0, 2, 2, 3]),
+                patch("sys.stdout", new_callable=StringIO) as output,
+            ):
+                with banner.display() as (draw, active):
+                    draw("Build")
+                text = output.getvalue()
+                self.assertEqual(active, terminal and not static)
+                self.assertEqual(text.count("\033[2J"), int(terminal))
+                if terminal:
+                    self.assertTrue(text.startswith("\033[2J\033[H"))
+                else:
+                    self.assertNotIn("\033", text)
+
+    def test_progress_stays_in_place_after_resize(self):
+        import os
+        from io import StringIO
+        from vexel import banner
+
+        with (
+            patch.object(banner, "interactive", return_value=True),
+            patch.dict("os.environ", VEXEL_STATIC="", NO_COLOR="1"),
+            patch.object(banner, "time") as clock,
+            patch("sys.stdout", new_callable=StringIO) as output,
+            patch.object(banner.shutil, "get_terminal_size") as dimensions,
+        ):
+            clock.monotonic.side_effect = [0, 2, 2, 44, 64, 74]
+            dimensions.return_value = os.terminal_size((80, 24))
+            with banner.display() as (draw, active):
+                self.assertTrue(active)
+                draw("44s")
+                draw("64s")
+                dimensions.return_value = os.terminal_size((36, 14))
+                draw("74s")
+            text = output.getvalue()
+            self.assertNotIn("\n", text)
+            self.assertEqual(text.count("\033[2J"), 2)
+            self.assertEqual(text.count("\033[20;1H\033[2K"), 2)
+            self.assertIn("\033[9;1H\033[2K", text.split("\033[2J")[-1])
+            self.assertTrue(text.endswith("\033[?25h"))
+
     def test_animation(self):
         from vexel.banner import frame
 

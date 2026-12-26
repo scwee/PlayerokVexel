@@ -14,6 +14,9 @@ preview() {
   if command -v python3 >/dev/null; then
     python3 bot/vexel/banner.py
   else
+    if [[ -t 1 && "${TERM:-}" != dumb ]]; then
+      printf '\033[2J\033[H'
+    fi
     cat bot/vexel/banner.txt
   fi
 }
