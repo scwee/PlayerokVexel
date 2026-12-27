@@ -75,6 +75,7 @@ impl EmailLogin {
                 json!({"input":input}),
                 vec![],
                 Some(&mut token),
+                None,
             )
             .await?;
         self.client.replace(token.ok_or(Error::Authentication)?)?;

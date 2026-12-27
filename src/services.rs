@@ -42,10 +42,20 @@ service!(Deals, deals);
 service!(Templates, templates);
 impl Profiles<'_> {
     pub async fn get(&self) -> Result<Profile> {
-        self.0
+        let profile = self
+            .0
             .request::<Option<Profile>>("viewer", json!({}), None)
             .await?
-            .ok_or(Error::Authentication)
+            .ok_or(Error::Authentication)?;
+        if self.0.0.cookies.track {
+            let identity = &self.0.0.identity;
+            if identity.get().is_some_and(|id| id != &profile.id) {
+                return Err(Error::Authentication);
+            }
+            // The first viewer also binds a one-shot login preview.
+            let _ = identity.set(profile.id.clone());
+        }
+        Ok(profile)
     }
     pub async fn balance(&self) -> Result<Option<Balance>> {
         #[derive(serde::Deserialize)]
@@ -311,6 +321,13 @@ impl<'a> Templates<'a> {
     }
 }
 impl<'a> Deals<'a> {
+    /// Seller-only order history with completion and refund times.
+    pub fn seller_history(&self) -> List<'a, SellerDeal> {
+        let mut list = List::new(self.0, "sellerHistory", json!({"direction":"OUT"}));
+        list.mine = true;
+        list
+    }
+
     pub fn list(&self) -> List<'a, Deal> {
         List::new(self.0, "deals", json!({}))
     }

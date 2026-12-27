@@ -170,7 +170,26 @@ impl<'a> Items<'a> {
         if attachments.is_empty() {
             return Err(Error::Invalid("at least one item attachment required"));
         }
-        let vars = json!({"input":item,"attachments":vec![Value::Null;attachments.len()]});
+        // CreateItemInput uses a keyed attributes object and fieldId/value pairs.
+        // Leave the shared FieldValue type unchanged for other operations.
+        let mut input = json!(item);
+        let mut attributes = serde_json::Map::new();
+        for pair in item.attributes {
+            if attributes
+                .insert(pair.id, Value::String(pair.value))
+                .is_some()
+            {
+                return Err(Error::Invalid("duplicate item attribute"));
+            }
+        }
+        input["attributes"] = Value::Object(attributes);
+        input["dataFields"] = Value::Array(
+            item.data_fields
+                .iter()
+                .map(|p| json!({"fieldId":p.id,"value":p.value}))
+                .collect(),
+        );
+        let vars = json!({"input":input,"attachments":vec![Value::Null;attachments.len()]});
         self.0.request_files("createItem", vars, attachments).await
     }
     pub async fn update(

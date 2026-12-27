@@ -21,10 +21,15 @@ use tokio::{
 pub enum Event {
     Ready,
     Connected,
-    Gap { chat_id: Option<String> },
+    Gap {
+        chat_id: Option<String>,
+    },
     ChatCreated(Chat),
     ChatUpdated(Chat),
-    Message { chat_id: String, message: Message },
+    Message {
+        chat_id: String,
+        message: Message,
+    },
     DealCreated(Deal),
     DealUpdated(Deal),
     DealPaid(Deal),
@@ -36,6 +41,10 @@ pub enum Event {
     ReviewCreated(Review),
     ReviewUpdated(Review),
     ReviewsUnavailable,
+    /// First successful snapshot, or recovery after a failed poll.
+    Synchronized {
+        reviews_available: bool,
+    },
 }
 pub struct Delivery {
     pub event: Event,
@@ -138,6 +147,8 @@ impl Client {
                 tx,
                 state: Arc::default(),
                 recent: HashSet::new(),
+                synced: false,
+                reviews_failed: false,
             };
             if let Err(e) = engine.run().await {
                 let _ = engine.tx.send(Err(e)).await;
@@ -157,6 +168,8 @@ struct Engine {
     tx: mpsc::Sender<Result<Delivery>>,
     state: Arc<Snapshot>,
     recent: HashSet<String>,
+    synced: bool,
+    reviews_failed: bool,
 }
 impl Engine {
     async fn emit(&self, event: Event) -> Result<()> {
@@ -249,6 +262,7 @@ impl Engine {
                 Err(e @ Error::Authentication) | Err(e @ Error::Storage) => return Err(e),
                 Err(e) => {
                     push = false;
+                    self.synced = false;
                     self.tx.send(Err(e)).await.map_err(|_| Error::Transport)?;
                     continue;
                 }
@@ -352,7 +366,8 @@ impl Engine {
             None
         };
         let state = Arc::get_mut(&mut self.state).unwrap();
-        if reviews.is_some() {
+        let reviews_available = reviews.is_some();
+        if reviews_available {
             state.reviews = reviews;
         }
         state.deals = deals;
@@ -360,7 +375,13 @@ impl Engine {
             state.chats = current
         }
         state.initialized = true;
-        self.save(events).await
+        self.save(events).await?;
+        if !self.synced || (self.reviews_failed && reviews_available) {
+            self.emit(Event::Synchronized { reviews_available }).await?;
+        }
+        self.synced = true;
+        self.reviews_failed = self.client.0.config.reviews && !reviews_available;
+        Ok(())
     }
     async fn review_snapshot(&self) -> Result<(HashMap<String, String>, Vec<Event>)> {
         let limit = self.client.0.config.limit;

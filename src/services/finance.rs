@@ -30,6 +30,17 @@ fn payment_input(payment: Payment) -> Result<Value> {
 }
 
 impl<'a> Finance<'a> {
+    /// Sale credits for the authenticated seller, without payout details.
+    pub fn seller_credits(&self) -> List<'a, SellerCredit> {
+        let mut list = List::new(
+            self.0,
+            "sellerCredits",
+            json!({"operation":"SELL","direction":"IN"}),
+        );
+        list.mine = true;
+        list
+    }
+
     pub fn transactions(&self) -> List<'a, Transaction> {
         List::new(self.0, "transactions", json!({}))
     }

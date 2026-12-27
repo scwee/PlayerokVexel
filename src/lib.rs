@@ -4,6 +4,7 @@ mod client;
 mod events;
 pub mod models;
 mod services;
+mod session;
 mod storage;
 mod transport;
 mod websocket;
@@ -12,6 +13,7 @@ pub use client::{Client, ClientBuilder};
 pub use events::{Delivery, Event, EventStream};
 pub use models::*;
 pub use services::*;
+pub use session::SessionChange;
 pub use storage::Storage;
 include!(concat!(env!("OUT_DIR"), "/registry.rs"));
 

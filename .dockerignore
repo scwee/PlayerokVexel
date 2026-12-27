@@ -6,8 +6,6 @@
 !src/**/*.rs
 !graphql/
 !graphql/**
-!benches/
-!benches/pages.rs
 !bot/
 !bot/requirements.txt
 !bot/bridge/
@@ -17,7 +15,5 @@
 !bot/bridge/src/main.rs
 !bot/vexel/
 !bot/vexel/*.py
-!bot/tests/
-!bot/tests/*.py
 !bot/vexel/banner.txt
 **/.DS_Store

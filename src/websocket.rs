@@ -48,8 +48,9 @@ async fn connection(client: &Client, account: &str, tx: &Sender<Frame>) -> Resul
         .replacen("http", "ws", 1)
         .into_client_request()
         .map_err(|_| Error::Transport)?;
+    let handshake = client.session_request().await?;
     let headers = request.headers_mut();
-    headers.insert("cookie", client.0.cookies.clone());
+    headers.insert("cookie", client.0.cookies.header());
     for (k, v) in [
         ("origin", "https://playerok.com"),
         ("sec-websocket-protocol", "graphql-transport-ws"),
@@ -60,10 +61,12 @@ async fn connection(client: &Client, account: &str, tx: &Sender<Frame>) -> Resul
         headers.insert(k, v.parse().unwrap());
     }
     let secs = Duration::from_secs;
-    let (mut ws, _) = timeout(secs(15), connect_async(request))
+    let (mut ws, response) = timeout(secs(15), connect_async(request))
         .await
         .map_err(|_| Error::Transport)?
         .map_err(|_| Error::Transport)?;
+    client.0.cookies.observe(response.headers());
+    drop(handshake);
     macro_rules! send {
         ($v:expr) => {
             timeout(secs(10), ws.send(Message::Text($v.to_string().into())))

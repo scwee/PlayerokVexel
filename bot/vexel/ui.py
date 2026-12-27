@@ -1,7 +1,8 @@
-"""Rich Messages via aiogram's extensible Bot API method interface."""
+"""One Telegram view model for native rich messages and the HTML fallback."""
 
 import secrets
 import time
+from dataclasses import dataclass
 from html import escape
 from typing import Any
 
@@ -33,38 +34,129 @@ class RichEdit(TelegramMethod[Message | bool]):
     reply_markup: InlineKeyboardMarkup | None = None
 
 
+def clip(value, limit):
+    value = str(value)
+    return value if len(value) <= limit else value[: limit - 1].rstrip() + "…"
+
+
 def button(text, *action):
-    return (str(text)[:58], action)
+    return (clip(" ".join(str(text).split()), 58) or "Открыть", action)
+
+
+def confirm(title, text, *action, back=("home",), submit="Подтвердить"):
+    return title, text, [[button(submit, "apply", *action)], [button("Отмена", *back)]]
+
+
+def button_style(action):
+    if not action:
+        return None
+    if action[0] == "apply":
+        return (
+            "danger"
+            if action[1]
+            in (
+                "delete",
+                "restart",
+                "disconnect",
+                "reject_plugin",
+                "delete_shortcut",
+                "refund",
+            )
+            else "success"
+        )
+    if action[0] in ("stop",):
+        return "danger"
+    if action[0] in (
+        "upload",
+        "choose_forum",
+        "check_updates",
+        "update_source",
+        "sync_resume",
+        "sync_check",
+        "reconnect",
+    ) or action[:2] in (("ask", "reply"), ("ask", "shortcut")):
+        return "primary"
+    return None
 
 
 def owner_only(owner, uid, chat_id, kind):
     return owner == uid == chat_id and kind == "private"
 
 
+@dataclass(frozen=True)
+class Card:
+    """Plain data only. No user-supplied strings are treated as markup."""
+
+    lead: str = ""
+    fields: tuple[tuple[str, object], ...] = ()
+    quote: str = ""
+    note: str = ""
+    code: str = ""
+    entries: tuple[tuple[str, str], ...] = ()
+
+
 def render(title, text):
-    header = escape(str(title)[:100], quote=False)
-    body = escape(str(text)[:1750], quote=False)
-    rich = (
-        f"<h2>{header}</h2>"
-        + "".join(f"<p>{line}</p>" for line in body.splitlines() if line)
-        + "<hr/><footer>Playerok Vexel</footer>"
-    )
-    html = f"<b>{header}</b>\n\n{body}\n\n<i>Playerok Vexel</i>"
-    return {"html": rich, "skip_entity_detection": True}, html
+    # Bound visible text even when the input contains astral Unicode characters.
+    header = escape(clip(title, 90), quote=False)
+    card = text if isinstance(text, Card) else Card(lead=str(text))
+    rich = [f"<h3>{header}</h3>"]
+    html = [f"<b>{header}</b>"]
+    budget = 1790
+
+    def safe(value):
+        nonlocal budget
+        if budget <= 0:
+            return ""
+        part = clip(value, budget)
+        budget -= len(part) + 4
+        return escape(part, quote=False)
+
+    def block(content, tag="p"):
+        if not content:
+            return
+        formatted = content.replace("\n", "<br>") if tag != "pre" else content
+        rich.append(f"<{tag}>{formatted}</{tag}>")
+        html.append(content if tag == "p" else f"<{tag}>{content}</{tag}>")
+
+    if card.lead:
+        block(safe(card.lead))
+    facts = []
+    for label, value in card.fields:
+        if budget < 16:
+            break
+        facts.append(f"{safe(label)}  ·  <b>{safe(value)}</b>")
+    block("\n".join(facts))
+    for label, content in card.entries:
+        if budget < 16:
+            break
+        block(f"<b>{safe(label)}</b>\n{safe(content)}")
+    if card.quote:
+        block(safe(card.quote), "blockquote")
+    if card.code:
+        block(safe(card.code), "pre")
+    if card.note and budget > 0:
+        block(f"<i>{safe(card.note)}</i>")
+    return {"html": "".join(rich), "skip_entity_detection": True}, "\n\n".join(html)
 
 
 class UI:
     def __init__(self, bot):
         self.bot = bot
         self.actions = {}
-        self.fallback = set()
+        self.fallback = {}
+        self.by_message = {}
 
     def keyboard(self, rows):
         if not rows:
             return None
         now = time.monotonic()
-        if len(self.actions) > 1800:
-            self.actions = dict(list(self.actions.items())[-900:])
+        # Insertion order also gives the expiry order. Drop old message text
+        # and drafts even if the owner never presses the corresponding button.
+        while self.actions:
+            oldest = next(iter(self.actions))
+            if self.actions[oldest][0] > now and len(self.actions) <= 1800:
+                break
+            self.actions.pop(oldest)
         result = []
         for row in rows:
             buttons = []
@@ -74,24 +166,75 @@ class UI:
                     continue
                 key = secrets.token_urlsafe(10)
                 self.actions[key] = (now + 900, action)
-                buttons.append(InlineKeyboardButton(text=title, callback_data=key))
+                style = button_style(action)
+                options = {"style": style} if style else {}
+                buttons.append(
+                    InlineKeyboardButton(text=title, callback_data=key, **options)
+                )
             if buttons:
                 result.append(buttons)
-        return InlineKeyboardMarkup(inline_keyboard=result)
+        return InlineKeyboardMarkup(inline_keyboard=result) if result else None
 
-    def lookup(self, key):
+    def lookup(self, key, *, source=None):
+        if source is not None and key not in self.by_message.get(source, ()):
+            return None
         expiry, action = self.actions.get(key, (0, None))
         if expiry < time.monotonic():
+            self.actions.pop(key, None)
             return None
         if action and action[0] == "apply":
             self.actions.pop(key, None)
         return action
 
+    def invalidate(self, chat, mid):
+        for key in self.by_message.pop((chat, mid), ()):
+            self.actions.pop(key, None)
+
+    def cancel_confirmations(self):
+        # Only the owner ever receives callback actions. /cancel also revokes
+        # any older confirmation still visible in the conversation.
+        for key, (_, action) in tuple(self.actions.items()):
+            if action and action[0] == "apply":
+                self.actions.pop(key, None)
+
     async def show(self, chat, title, text, rows=None, mid=None):
+        if rows and any(
+            action and action[0] == "apply" for row in rows for _, action in row
+        ):
+            self.cancel_confirmations()
         keys = self.keyboard(rows)
+        callbacks = (
+            tuple(
+                key.callback_data
+                for row in keys.inline_keyboard
+                for key in row
+                if key.callback_data
+            )
+            if keys
+            else ()
+        )
         rich, html = render(title, text)
-        common = dict(chat_id=chat, reply_markup=keys)
-        if chat not in self.fallback:
+        try:
+            result = await self._send(chat, mid, keys, rich, html)
+        except BaseException:
+            for key in callbacks:
+                self.actions.pop(key, None)
+            raise
+        if mid:
+            self.invalidate(chat, mid)
+        message_id = getattr(result, "message_id", None)
+        if not isinstance(message_id, int):
+            message_id = mid
+        if callbacks and message_id:
+            if len(self.by_message) >= 500:
+                self.invalidate(*next(iter(self.by_message)))
+            self.by_message[(chat, message_id)] = callbacks
+        return result
+
+    async def _send(self, chat, mid, keys, rich, html):
+        common = {"chat_id": chat, "reply_markup": keys}
+        if self.fallback.get(chat, 0) <= time.monotonic():
+            self.fallback.pop(chat, None)
             method = (
                 RichEdit(message_id=mid, rich_message=rich, **common)
                 if mid
@@ -106,7 +249,7 @@ class UI:
                 if "chat not found" in reason or "not enough rights" in reason:
                     raise
                 if not mid:
-                    self.fallback.add(chat)
+                    self.fallback[chat] = time.monotonic() + 900
         kwargs = dict(
             text=html,
             parse_mode="HTML",
@@ -116,7 +259,10 @@ class UI:
         if mid:
             try:
                 return await self.bot.edit_message_text(message_id=mid, **kwargs)
-            except TelegramBadRequest as exc:
+            except (TelegramBadRequest, TelegramNotFound) as exc:
                 if "not modified" in exc.message.lower():
                     return
         return await self.bot.send_message(protect_content=True, **kwargs)
+
+
+HOME = [button("‹ Главное меню", "home")]

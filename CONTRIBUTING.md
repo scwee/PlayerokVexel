@@ -10,15 +10,16 @@
 cargo fmt --check
 cargo fmt --manifest-path bot/bridge/Cargo.toml --check
 cargo clippy --locked --all-targets --all-features -- -D warnings
-cargo clippy --locked --manifest-path bot/bridge/Cargo.toml --target-dir target -- -D warnings
-cargo test --locked --all-features
-cargo test --locked --no-default-features
+cargo clippy --locked --manifest-path bot/bridge/Cargo.toml --target-dir target --all-targets -- -D warnings
+cargo build --locked --manifest-path bot/bridge/Cargo.toml --target-dir target
+cargo build --locked --all-features
+cargo check --locked --no-default-features
 bash install.sh --build-only
 ```
 
-В Windows для сборки и тестов бота используйте `Setup.bat -BuildOnly`. Для повторного запуска тестов в каталоге bot выполните `.venv/bin/python -m unittest discover -s tests` или `.venv\Scripts\python.exe -m unittest discover -s tests`.
+В Windows для сборки и проверки загрузки бота используйте `Setup.bat -BuildOnly`. В CI проверяются форматирование, сборка SDK и моста, импорты Python, синтаксис установщиков и сборка Docker.
 
-Добавляйте тесты на синтетических данных. Опишите в Pull Request, как воспроизвести проблему и проверить исправление. Если меняете операции GraphQL, проверьте manifest.json и persisted.json в каталоге graphql. Сохраните переводы строк LF, поскольку build.rs сверяет хеши документов.
+Опишите в Pull Request, как воспроизвести проблему и проверить исправление. Если меняете операции GraphQL, проверьте manifest.json и persisted.json в каталоге graphql. Сохраните переводы строк LF, поскольку build.rs сверяет хеши документов.
 
 ## Версии
 

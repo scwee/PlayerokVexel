@@ -6,11 +6,13 @@ import re
 import time
 
 import aiohttp
+from aiogram.exceptions import TelegramAPIError
 
 from . import __version__
 from .ui import button
 
 INTERVAL = 6 * 3600
+PROJECT_REPO = "scwee/PlayerokVexel"
 
 
 def repository(value):
@@ -37,16 +39,18 @@ def version(tag):
 
 async def latest(repo):
     url = f"https://api.github.com/repos/{repository(repo)}/releases/latest"
-    async with aiohttp.ClientSession(
-        timeout=aiohttp.ClientTimeout(total=7),
-        headers={"User-Agent": f"Playerok-Vexel/{__version__}"},
-    ) as client:
-        async with client.get(url, allow_redirects=False) as response:
-            if response.status == 404:
-                return None
-            if response.status != 200:
-                raise ValueError("GitHub")
-            data = await response.json()
+    async with (
+        aiohttp.ClientSession(
+            timeout=aiohttp.ClientTimeout(total=7),
+            headers={"User-Agent": f"Playerok-Vexel/{__version__}"},
+        ) as client,
+        client.get(url, allow_redirects=False) as response,
+    ):
+        if response.status == 404:
+            return None
+        if response.status != 200:
+            raise ValueError("GitHub")
+        data = await response.json()
     if (
         not isinstance(data, dict)
         or data.get("draft") is not False
@@ -76,6 +80,17 @@ class Updates:
     @property
     def enabled(self):
         return bool(self.repo and self.db.get("release_auto", True))
+
+    @property
+    def available(self):
+        result = self.db.get("release_result", {})
+        tag = result.get("tag")
+        if not tag or result.get("repo") != self.repo:
+            return False
+        try:
+            return version(tag) > version(__version__)
+        except ValueError:
+            return False
 
     def configure(self, repo, enabled):
         self.db.set("release_repo", repository(repo))
@@ -113,7 +128,7 @@ class Updates:
                 return
             await self.ui.show(
                 self.owner,
-                "Доступно обновление Playerok Vexel",
+                "🔄  Доступно обновление",
                 f"Установлено · {__version__}\nНовая версия · {tag}\nИсточник · {repo}\nУстановка вручную.",
                 [[self.link(repo, tag)], [button("Обновления", "updates")]],
             )
@@ -173,22 +188,29 @@ class Updates:
             )
         else:
             lines.append(
-                "Укажите публичный репозиторий Playerok Vexel на GitHub, чтобы включить проверку."
+                "Проверяйте новые версии раз в 6 часов. Установка остаётся ручной."
             )
+            rows.append([button("Включить автопроверку", "update_source")])
         rows.extend(
             [
-                [button("Источник GitHub", "ask", "repository")],
+                [
+                    button(
+                        "Изменить источник" if repo else "Другой источник",
+                        "ask",
+                        "repository",
+                    )
+                ],
                 [button("‹ Главное меню", "home")],
             ]
         )
-        return "Обновления Vexel", "\n".join(lines), rows
+        return "🔄  Обновления", "\n".join(lines), rows
 
     async def watch(self):
         while True:
             self.wake.clear()
             try:
                 await self.check(automatic=True)
-            except Exception:
+            except (TelegramAPIError, OSError, asyncio.TimeoutError):
                 # A failed Telegram notification must not stop order processing.
                 self.db.set("notify_fail", int(time.time()))
             try:

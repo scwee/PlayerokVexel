@@ -1,0 +1,29 @@
+query sellerHistory($pagination: Pagination, $filter: ItemDealFilter!) {
+  sellerHistory: deals(pagination: $pagination, filter: $filter) {
+    edges {
+      node {
+        id
+        direction
+        status
+        completedAt
+        logs {
+          event
+          createdAt
+        }
+        item {
+          id
+          name
+          price
+        }
+        transaction {
+          id
+        }
+      }
+    }
+    pageInfo {
+      endCursor
+      hasNextPage
+    }
+    totalCount
+  }
+}

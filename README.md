@@ -2,13 +2,19 @@
 
 Telegram-бот для управления продажами на Playerok и самостоятельная асинхронная библиотека Rust. Проект не связан с администрацией Playerok.
 
-[Установка и настройка](bot/README.md) · [Rust SDK](#подключение) · [Примеры](examples/) · [Тесты](CONTRIBUTING.md) · [Безопасность](SECURITY.md) · [MIT](LICENSE)
+[Установка и настройка](bot/README.md) · [Rust SDK](#подключение) · [Примеры](examples/) · [Разработка](CONTRIBUTING.md) · [Безопасность](SECURITY.md) · [MIT](LICENSE)
 
-![Анимированная сова в установщике Playerok Vexel](docs/vexel.gif)
-
-## Playerok Vexel 0.1.0
+## Playerok Vexel 0.2.0
 
 Владелец управляет ботом из личного чата Telegram. В панели доступны переписка, сделки, лоты, отзывы, склад и уведомления для нескольких групп. Автоответы, выдача товара с переводом сделки в SENT, восстановление и платное поднятие лотов отключены до настройки.
+
+[Профиль продавца](bot/README.md#профиль-продавца) показывает продажи, возвраты и прогноз доступных средств. Для проверки и смены сессии откройте [вход в Playerok](bot/README.md#вход-в-playerok) через `/cookies`.
+
+В [редакторе лотов](bot/README.md#лоты-и-склад) можно создать черновик с нуля, скопировать своё предложение и подтвердить публикацию с указанием тарифа. Команда `/stock` показывает остатки.
+
+В панели можно закреплять чаты, пересылать вложения, сохранять быстрые ответы и загружать плагины на проверку. Встроенный режим [«Чаты в группе»](bot/README.md#чаты-в-группе) подключает одну закрытую группу Telegram и создаёт тему для чата после оплаты заказа. В первой карточке видны покупатель, товар и сумма. Возврат требует подтверждения владельца в личном чате. Для этого нужны основной бот и четыре помощника. Обычная панель работает и без помощников.
+
+![Демонстрационные экраны личной панели](docs/telegram.png)
 
 Скачайте и распакуйте исходники. Откройте терминал в корне проекта.
 
@@ -19,13 +25,13 @@ Telegram-бот для управления продажами на Playerok и 
 | Windows | `Setup.bat` |
 | Docker Compose | `bash install.sh --docker` |
 
-При первом запуске укажите ID владельца, токен от BotFather и cookies Playerok в локальном терминале. **Не отправляйте секреты в Telegram или GitHub.** Затем откройте `/menu` в личном чате бота. Через `/updates` можно настроить уведомления о новых версиях.
+При первом запуске укажите ID владельца, токен от BotFather и cookies Playerok в локальном терминале. Настройку помощников можно пропустить и позже запустить отдельно командой `bash start.sh helpers` или `Start.bat helpers`. **Храните секреты локально. Для смены cookies без передачи через Telegram используйте терминал.** Затем откройте `/menu` в личном чате бота. Через `/updates` можно настроить уведомления о новых версиях.
 
-Только анимацию покажет команда `bash install.sh --banner`. Для сборки и тестов без входа в аккаунт используйте `bash install.sh --build-only`.
+Только анимацию покажет команда `bash install.sh --banner`. Для сборки и проверки загрузки без входа в аккаунт используйте `bash install.sh --build-only`.
 
 ## playerok-sdk 0.3.0
 
-В эту версию входят вход по email или cookies, профиль, пользователи, чаты, сообщения, вложения, шаблоны, сделки, лоты, каталог игр, категории, отзывы, финансовые операции и события. Исходная реализация на Python сохранена в `legacy/python`. Для сборки библиотеки нужен только Rust с Cargo и поддержкой Edition 2024.
+В эту версию входят вход по email или cookies, профиль, пользователи, чаты, сообщения, вложения, шаблоны, сделки, лоты, каталог игр, категории, отзывы, финансовые операции и события. Для сборки библиотеки нужен только Rust с Cargo и поддержкой Edition 2024.
 
 ## Подключение
 
@@ -65,13 +71,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 | Метод клиента | Операции |
 | --- | --- |
-| `finance()` | transactions, transaction, payouts, cards, choose_card, payment_url, withdraw, create_payout |
+| `finance()` | seller_credits, transactions, transaction, payouts, cards, choose_card, payment_url, withdraw, create_payout |
 | `profile()` | get, balance, notifications_enabled |
 | `users()` | get, by_username |
 | `chats()` | list, search, get, count, update, mark_read, mark_read_if_needed |
 | `messages()` | list, send, upload, update, remove, send_bulk |
 | `templates()` | list, auto_responses |
-| `deals()` | list, get, count, create, update_status, report_problem, resolve_problem |
+| `deals()` | seller_history, list, get, count, create, update_status, report_problem, resolve_problem |
 | `items()` | list, mine, get, by_slug, create, update, remove, publish, raise_priority, priorities, remove_many, update_many, publish_many |
 | `catalog()` | games, game, game_by_slug, category, category_by_slug, obtaining_types, data_fields |
 | `reviews()` | list, create, update, remove |
@@ -100,9 +106,9 @@ async fn read_items(client: &Client) -> Result<()> {
 }
 ```
 
-Метод `catalog().games()` возвращает игры с категориями. Для выбранной категории запросите `catalog().obtaining_types(category_id)`. Если способов получения несколько, укажите нужный через `catalog().data_fields(category_id).obtaining_type(type_id).send().await?`. Пример последовательности запросов есть в [check_marketplace](examples/check_marketplace.rs).
+Метод `catalog().games()` возвращает игры с категориями. Для выбранной категории запросите `catalog().obtaining_types(category_id)`. Если способов получения несколько, укажите нужный через `catalog().data_fields(category_id).obtaining_type(type_id).send().await?`.
 
-- Для черновика передайте `CreateItem` и хотя бы одно изображение в `items().create(item, attachments)`. При обновлении передайте `&UpdateItem` и вектор новых вложений, в том числе пустой. Стоимость задаётся неотрицательным `Decimal`. Используйте строковый разбор или `Decimal::new(19999, 2)` для цены 199,99.
+- Для черновика передайте `CreateItem` и хотя бы одно изображение в `items().create(item, attachments)`. Для `CreateItem.attributes` укажите ключ атрибута в `FieldValue.id`, например `server`. В `CreateItem.data_fields` укажите идентификаторы полей категории. При обновлении передайте `&UpdateItem` и вектор новых вложений, в том числе пустой. Стоимость задаётся неотрицательным `Decimal`. Используйте строковый разбор или `Decimal::new(19999, 2)` для цены 199,99.
 - Публикация и повышение приоритета могут повлечь списание средств. Перед выбором приоритета проверьте `items().priorities(item_id, price)`. У `PublishItem::default()` провайдер LOCAL. Для `raise_priority` обязателен `priority_status_id`.
 - Пакетные методы принимают срез уникальных идентификаторов. Проверка всего списка предшествует первому запросу. Статус каждого действия доступен через `Outcome.result` в порядке входного списка. Проверяйте все результаты, включая случаи, когда внешний `Result` успешен.
 - В двухшаговых операциях ошибка первого шага возвращается сразу. Если второй шаг не удался, результат первого сохраняется в массиве вместе с ошибкой второго. Созданный черновик остаётся на аккаунте.
@@ -157,6 +163,8 @@ async fn read_history(client: &Client) -> Result<()> {
 
 ## Сессия и транспорт
 
+По умолчанию SDK не меняет сессию по Set-Cookie. Для обработки обновлений используйте `track_session_updates(true)`, `session_changed().await` и `accept_session_change(account_id).await` в одном обработчике. Полученные значения секретны. SDK оставляет сохранение приложению.
+
 Клоны клиента используют общий пул соединений. Для смены сессии закройте поток через `close().await`, освободите клоны и вызовите `update_credentials` или `reload_cookies` на изменяемом клиенте. Кеш идентификатора аккаунта очистится.
 
 По умолчанию дедлайн операции составляет 30 секунд, число попыток чтения до трёх, интервал между началами запросов 100 мс. Параметры настраиваются через `timeout`, `attempts`, `request_spacing`. При отказе APQ клиент отправляет полный запрос. Для запросов с файлами используется GraphQL multipart. При настройке `proxy` используется только HTTP-опрос, прямой WebSocket не открывается. Его также можно отключить через `websocket(false)`.
@@ -175,7 +183,7 @@ while let Some(result) = stream.next().await {
 ```
 
 - Для наблюдения за отзывами включите `Client::builder().include_reviews(true)`. Первый успешный опрос задаёт исходное состояние. Следующие опросы выдают `ReviewCreated` и `ReviewUpdated`. При временном сбое `ReviewsUnavailable` сообщает о пропущенной проверке. SDK сохраняет предыдущий снимок отзывов и продолжает обработку чатов и сделок. По умолчанию опрос отзывов выключен.
-- При обновлении с 0.1.0 старые снимки SQLite остаются читаемыми. Если код исчерпывающе сопоставляет варианты `Event`, добавьте обработку трёх новых вариантов.
+- При обновлении с 0.1.0 старые снимки SQLite остаются читаемыми. При исчерпывающем сопоставлении вариантов `Event` учитывайте события отзывов и `Synchronized`. Последнее приходит при первом успешном снимке, а также после восстановления опроса или загрузки отзывов.
 - Один активный потребитель на клиент. Первый снимок становится точкой отсчёта. Старая история в обработчики не поступает. `Ready` означает завершение начальной синхронизации, `Connected` сообщает о подтверждении соединения и отправке подписок.
 - При запуске отметки о прочтении сохраняются. Явное включение `mark_read_on_start(true)` меняет аккаунт после успешного полного снимка. Отметка касается целого чата, включая сообщения, пришедшие во время запуска.
 - Шесть подписок используют один WebSocket. Сделки сверяются по HTTP каждые 25 секунд после завершения опроса. После обработки chatUpdated полная проверка чатов происходит каждые 300 секунд. При разрыве частые проверки возобновляются. Для лотов и профиля нет восстановления через HTTP.
@@ -190,11 +198,10 @@ while let Some(result) = stream.next().await {
 
 ## Запуск и проверка
 
-Примеры profile, listen, check_account и check_marketplace обращаются к реальному аккаунту только при явном запуске. Для SQLite задайте также `PLAYEROK_DB`.
+Примеры profile и listen обращаются к реальному аккаунту только при явном запуске. Для SQLite задайте также `PLAYEROK_DB`.
 
 ```sh
 cargo run --example profile
-cargo run --example check_marketplace
 cargo run --example listen
 cargo run --features sqlite --example listen
 ```
@@ -202,19 +209,17 @@ cargo run --features sqlite --example listen
 Если на macOS экспорт Netscape сохранён как RTF, расширение .txt не меняет формат. Для проверки можно передать обычный текст через канал без создания дополнительной копии на диске. Переменная `PLAYEROK_COOKIES_FILE` в первой части команды должна указывать на исходный RTF-файл.
 
 ```sh
-cargo build --example check_marketplace
-textutil -convert txt -format rtf -stdout "$PLAYEROK_COOKIES_FILE" | PLAYEROK_COOKIES_FILE=/dev/stdin target/debug/examples/check_marketplace
+cargo build --example profile
+textutil -convert txt -format rtf -stdout "$PLAYEROK_COOKIES_FILE" | PLAYEROK_COOKIES_FILE=/dev/stdin target/debug/examples/profile
 ```
 
-Тесты работают на локальном сервере с синтетическими данными. Файлы операций и фрагментов находятся в graphql. Порядок сборки документов определяет manifest.json, build.rs сверяет хеши с persisted.json.
+Файлы операций и фрагментов находятся в graphql. Порядок сборки документов определяет manifest.json, build.rs сверяет хеши с persisted.json.
 
 ```sh
 cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
-cargo test --all-features
-cargo test --no-default-features
+cargo check --locked --no-default-features
 cargo build --release
-cargo bench --bench pages
 ```
 
-Для сравнения производительности см. [методику](PERFORMANCE.md). Лицензия MIT.
+Ранее полученные результаты измерений приведены в [отчёте](PERFORMANCE.md). Лицензия MIT.

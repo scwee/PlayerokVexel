@@ -575,6 +575,12 @@
     "fragments/PartialDealForeignItem.graphql",
     "fragments/RegularItemDealTestimonial.graphql"
   ],
+  "sellerCredits": [
+    "operations/finance/sellerCredits.graphql"
+  ],
+  "sellerHistory": [
+    "operations/deals/sellerHistory.graphql"
+  ],
   "setChosenCard": [
     "operations/finance/setChosenCard.graphql"
   ],

@@ -1,5 +1,6 @@
 # Build and development environments
 target/
+/dist/
 .venv/
 __pycache__/
 *.py[cod]

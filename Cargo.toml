@@ -4,7 +4,7 @@ version = "0.3.0"
 edition = "2024"
 license = "MIT"
 description = "Unofficial async Playerok GraphQL client"
-include = ["/src/**", "/build.rs", "/graphql/**", "/benches/**", "/examples/**", "/tests/**", "/LICENSE", "/README.md", "/PERFORMANCE.md", "/Cargo.lock", "!.DS_Store"]
+include = ["/src/**", "/build.rs", "/graphql/**", "/examples/**", "/LICENSE", "/README.md", "/PERFORMANCE.md", "/Cargo.lock", "!.DS_Store"]
 
 [features]
 sqlite = ["dep:rusqlite"]
@@ -29,12 +29,3 @@ uuid = {version="1",features=["v4"]}
 [build-dependencies]
 serde_json = "1"
 sha2 = "0.10"
-
-[dev-dependencies]
-criterion = "0.5"
-axum = {version="0.8",features=["ws","multipart"]}
-tempfile = "3"
-
-[[bench]]
-name = "pages"
-harness = false

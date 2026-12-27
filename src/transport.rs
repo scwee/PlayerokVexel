@@ -60,7 +60,8 @@ impl Client {
         vars: Value,
         files: Vec<Upload>,
     ) -> Result<T> {
-        self.execute(name, vars, files, None).await
+        let _session = self.session_request().await?;
+        self.execute(name, vars, files, None, None).await
     }
 
     pub(crate) async fn execute<T: DeserializeOwned>(
@@ -69,9 +70,10 @@ impl Client {
         mut vars: Value,
         mut files: Vec<Upload>,
         mut session: Option<&mut Option<reqwest::header::HeaderValue>>,
+        mut probe: Option<&mut SessionChange>,
     ) -> Result<T> {
         let login = matches!(name, "getEmailAuthCode" | "checkEmailAuthCode");
-        if self.0.cookies.is_empty() && !login {
+        if self.0.cookies.header().is_empty() && !login {
             return Err(Error::Authentication);
         }
         let (query, hash) = operation(name);
@@ -125,10 +127,15 @@ impl Client {
                         ("extensions", &payload["extensions"].to_string()),
                     ])
                 };
+                let cookie = match probe.as_deref() {
+                    Some(delta) => delta.apply(&self.0.cookies.header())?,
+                    None if sent && !write => self.0.cookies.retry_header()?,
+                    None => self.0.cookies.header(),
+                };
                 let req = if login {
                     req
                 } else {
-                    req.header("cookie", self.0.cookies.clone())
+                    req.header("cookie", cookie.clone())
                 };
                 let req = req
                     .header("accept", "application/json")
@@ -163,15 +170,46 @@ impl Client {
                             {
                                 *slot = crate::auth::session_cookie(r.headers());
                             }
+                            let updates = (self.0.cookies.track
+                                && !login
+                                && name != "logOut"
+                                && r.headers().contains_key(reqwest::header::SET_COOKIE))
+                            .then(|| r.headers().clone());
                             let bytes = r.bytes().await.map_err(|_| Error::Transport)?;
-                            match status {
+                            let result = match status {
+                                // Playerok can return an APQ cache miss with HTTP 500.
+                                // Only this explicit query error permits a full document retry.
+                                500 if !write && !full => {
+                                    match decode::<()>(&bytes, name, root, false) {
+                                        Err(Error::Graphql(code))
+                                            if code == "PERSISTED_QUERY_NOT_FOUND" =>
+                                        {
+                                            Err(Error::Graphql(code))
+                                        }
+                                        _ => Err(Error::Http(500)),
+                                    }
+                                }
                                 200 => decode(&bytes, name, root, write),
                                 400 if !write => match decode(&bytes, name, root, false) {
                                     Ok(()) => Err(Error::Http(400)),
                                     Err(e) => Err(e),
                                 },
                                 _ => Err(Error::Http(status)),
+                            };
+                            let apq_miss = !write
+                                && !full
+                                && matches!(&result,
+                                Err(Error::Graphql(code)) if code == "PERSISTED_QUERY_NOT_FOUND");
+                            if (result.is_ok() || apq_miss)
+                                && let Some(headers) = updates
+                            {
+                                if let Some(delta) = probe.as_deref_mut() {
+                                    delta.observe(&headers);
+                                } else {
+                                    self.0.cookies.observe(&headers);
+                                }
                             }
+                            result
                         }
                     }
                 }

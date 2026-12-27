@@ -25,8 +25,18 @@ macro_rules! model {
         }
     };
 }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reputation {
+    pub rating: Option<Decimal>,
+    pub testimonial_counter: Option<u64>,
+}
+
 model!(User {
     username: String,
+    rating: Decimal,
+    testimonial_counter: u64,
+    profile: Reputation,
     #[serde(rename = "avatarURL")]
     avatar_url: String,
     unread_chats_counter: u64,
@@ -66,6 +76,8 @@ model!(Message {
     user: Box<User>,
     deal: Box<Deal>,
     file: Attachment,
+    images: Vec<Attachment>,
+    image_links: Vec<String>,
     is_read: bool,
     is_bulk_messaging: bool,
     created_at: String
@@ -82,6 +94,7 @@ model!(Item {
     raw_price: Decimal,
     description: String,
     seller_type: String,
+    may_be_published: bool,
     created_at: String,
     priority: Value,
     priority_position: i64,
@@ -119,6 +132,43 @@ impl Deal {
         self.item.as_ref()?.user.as_deref()
     }
 }
+// Minimal rows for a seller's own history. No buyer or payment account data.
+model!(SellerDeal {
+    direction: String,
+    status: String,
+    completed_at: String,
+    logs: Vec<SaleLog>,
+    item: SaleItem,
+    transaction: Receipt
+});
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaleLog {
+    pub event: Option<String>,
+    pub created_at: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SaleItem {
+    pub id: Option<String>,
+    pub name: Option<String>,
+    pub price: Option<Decimal>,
+}
+model!(SellerCredit {
+    operation: String,
+    direction: String,
+    status: String,
+    value: Decimal,
+    fee: Decimal,
+    status_expiration_date: String,
+    props: CreditProps
+});
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreditProps {
+    pub deal_id: Option<String>,
+    pub already_spent: Option<Value>,
+}
+
 model!(Transaction {
     value: Decimal,
     fee: Decimal,

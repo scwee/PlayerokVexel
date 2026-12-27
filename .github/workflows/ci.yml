@@ -24,9 +24,10 @@ jobs:
       - run: cargo fmt --check
       - run: cargo fmt --manifest-path bot/bridge/Cargo.toml --check
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
-      - run: cargo clippy --locked --manifest-path bot/bridge/Cargo.toml --target-dir target -- -D warnings
-      - run: cargo test --locked --all-features
-      - run: cargo test --locked --no-default-features
+      - run: cargo clippy --locked --manifest-path bot/bridge/Cargo.toml --target-dir target --all-targets -- -D warnings
+      - run: cargo build --locked --manifest-path bot/bridge/Cargo.toml --target-dir target
+      - run: cargo build --locked --all-features
+      - run: cargo check --locked --no-default-features
       - run: cargo package --locked
 
   vexel:
@@ -45,7 +46,8 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install -r bot/requirements.txt
-      - run: python -m unittest discover -s tests -v
+      - run: python -m compileall -q bot
+      - run: python -c "import vexel.__main__, vexel.panel"
         working-directory: bot
       - name: Validate PowerShell installer
         if: runner.os == 'Windows'

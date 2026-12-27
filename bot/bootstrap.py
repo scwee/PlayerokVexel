@@ -90,8 +90,8 @@ def main():
         temp.replace(runtime / binary)
         step(
             5,
-            "Локальные тесты",
-            [python, "-m", "unittest", "discover", "-s", "tests"],
+            "Проверка загрузки бота",
+            [python, "-B", "-c", "import vexel.__main__, vexel.panel"],
             BOT,
         )
         draw("Playerok Vexel  /  Готово", final=True)

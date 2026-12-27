@@ -15,7 +15,7 @@ pub struct Client(pub(crate) Arc<Inner>);
 pub(crate) struct Inner {
     pub http: reqwest::Client,
     pub endpoint: String,
-    pub cookies: HeaderValue,
+    pub cookies: crate::session::Cookies,
     pub identity: OnceCell<String>,
     pub store: OnceCell<crate::storage::Store>,
     pub writes: Mutex<()>,
@@ -42,6 +42,7 @@ pub struct ClientBuilder {
     pub(crate) limit: usize,
     pub(crate) capacity: usize,
     pub(crate) ws: bool,
+    track_session_updates: bool,
 }
 impl Default for ClientBuilder {
     fn default() -> Self {
@@ -59,6 +60,7 @@ impl Default for ClientBuilder {
             limit: 5000,
             capacity: 256,
             ws: true,
+            track_session_updates: false,
         }
     }
 }
@@ -86,7 +88,7 @@ impl ClientBuilder {
         self.proxy = Some(v.into());
         self
     }
-    /// Local integration tests only.
+    /// Use a loopback GraphQL endpoint for local development.
     pub fn local_endpoint(mut self, addr: std::net::SocketAddr) -> Self {
         self.endpoint = format!("http://{addr}/graphql");
         self
@@ -101,6 +103,11 @@ impl ClientBuilder {
     setting!(snapshot_limit, limit, usize);
     setting!(capacity, capacity, usize);
     setting!(websocket, ws, bool);
+    /// Opt in to collecting token and refresh updates for explicit account verification.
+    pub fn track_session_updates(mut self, enabled: bool) -> Self {
+        self.track_session_updates = enabled;
+        self
+    }
     pub(crate) async fn email_client(mut self) -> Result<Client> {
         if self.auth.is_some() {
             return Err(Error::Invalid("choose either cookies or email login"));
@@ -143,7 +150,7 @@ impl ClientBuilder {
         Ok(Client(Arc::new(Inner {
             http: http.build().map_err(|_| Error::Transport)?,
             endpoint: self.endpoint.clone(),
-            cookies,
+            cookies: crate::session::Cookies::new(cookies, self.track_session_updates),
             identity: OnceCell::new(),
             store: OnceCell::new(),
             writes: Mutex::new(()),
@@ -206,7 +213,7 @@ impl Client {
         let state = Arc::get_mut(&mut self.0).ok_or(Error::Invalid(
             "drop clones and event streams before updating credentials",
         ))?;
-        state.cookies = cookies;
+        state.cookies = crate::session::Cookies::new(cookies, state.config.track_session_updates);
         state.identity.take();
         state.store.take();
         Ok(())

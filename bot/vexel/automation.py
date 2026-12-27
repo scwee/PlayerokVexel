@@ -3,9 +3,20 @@ import importlib.util
 import time
 from pathlib import Path
 
+from . import media
 from .bridge import Failure
 from .config import STATE
+from .labels import stars, state
 from .store import cents, rub
+from .ui import Card
+
+BACKOFF = (5, 15, 30, 60, 120, 300)
+MANUAL = {
+    "auth": "Сессия Playerok истекла. Откройте /cookies в личном чате и нажмите «Изменить куки».",
+    "binding": "Аккаунт изменился. Верните прежнюю сессию или укажите отдельную папку данных.",
+    "storage": "Проверьте свободное место и доступ к папке данных.",
+    "missing": "Не найден файл подключения. Повторите установку в терминале.",
+}
 
 
 def template(text, **fields):
@@ -31,35 +42,75 @@ def sale(deal, account):
 
 
 def local_plugins():
+    folder = STATE / "plugins"
+    if folder.is_symlink():
+        return {}
     return {
         f.stem: f
-        for f in (STATE / "plugins").glob("*.py")
-        if f.stem.isidentifier() and not f.stem.startswith("_") and not f.is_symlink()
+        for f in folder.glob("*.py")
+        if f.stem.isidentifier()
+        and not f.stem.startswith("_")
+        and not f.is_symlink()
+        and f.is_file()
     }
 
 
 class Engine:
-    def __init__(self, db, api, notify):
+    def __init__(self, db, api, notify, forum=None, replies=None, login=None):
         self.db = db
         self.api = api
         self.notify = notify
+        self.forum = forum
+        self.replies = replies
+        self.login = login
+        self.last_event = None
+        self.draining = False
+        self.event_lock = asyncio.Lock()
+        self.timer_lock = asyncio.Lock()
         self.plugins = {}
         self.ready = False
         self.connected = False
+        self.problem = None
+        self.retry_at = None
+        self.retry = asyncio.Event()
+
+    async def drain(self, commit=None):
+        """Finish both the current event (including ACK) and any paid operation."""
+        if commit is None:
+            self.draining = True
+        async with self.timer_lock, self.event_lock:
+            if commit is not None:
+                commit()
+                self.draining = True
+
+    async def warn(self, key, title, text, action=None):
+        flag = "outage:" + key
+        if self.db.get(flag):
+            return
+        self.db.set(flag, True)
+        await self.notify("error", title, text, action)
+
+    async def recover(self, key, text, action=("health",)):
+        flag = "outage:" + key
+        if self.db.get(flag):
+            self.db.set(flag, False)
+            await self.notify("error", "✅  Работа восстановлена", text, action)
 
     async def once(self, key, kind, item, op, params, cost=0, budget=None):
+        if self.problem:
+            raise Failure("offline")
         if not self.db.begin(key, kind, item, cost, budget):
             return False
-        try:
+        with self.db.performing(key):
             await self.api.call(op, **params)
-        except Exception:
-            self.db.finish(key, "check")
-            raise
-        self.db.finish(key)
         return True
 
     async def deliver(self, deal_id):
-        if not self.db.get("delivery") or self.db.action("delivery:" + deal_id):
+        if (
+            not self.db.get("delivery")
+            or self.db.action("delivery:" + deal_id)
+            or self.db.action("refund:" + deal_id)
+        ):
             return
         deal = await self.api.call("deal", key=deal_id)
         if not deal or deal.get("id") != deal_id or not sale(deal, self.api.account):
@@ -83,21 +134,17 @@ class Engine:
             item=item.get("name", ""),
             deal=deal_id,
         )
-        try:
+        with self.db.performing(key):
             if len(text) > 4000:
                 raise Failure("length")
             await self.api.call("deliver", key=deal_id, item=code, text=text)
-        except Exception:
-            self.db.finish(key, "check")
-            raise
-        self.db.finish(key, "sent")
-        # The Rust bridge re-reads the deal and checks seller, status and disputes.
-        await self.api.call("sent", key=deal_id)
-        self.db.finish(key)
+            self.db.finish(key, "sent")
+            # The Rust bridge re-reads the deal and checks seller, status and disputes.
+            await self.api.call("sent", key=deal_id)
         await self.notify(
             "stock",
-            "Товар выдан",
-            f"{item.get('name') or code} · SENT\nОстаток: {self.db.count(code)}",
+            "✅  Товар отправлен",
+            f"{item.get('name') or code}\nОстаток на складе · {self.db.count(code)}",
             ("deal", deal_id),
         )
         if not self.db.count(code):
@@ -119,7 +166,7 @@ class Engine:
         item = (deal.get("item") or {}).get("id")
         if not self.db.get("restore_items", {}).get(item):
             return
-        if self.db.blocked("restore", item):
+        if self.db.blocked("restore", item) or self.db.blocked("publish", item):
             return
         if item in self.db.get("products", {}) and not self.db.count(item):
             return
@@ -139,12 +186,14 @@ class Engine:
         if not self.db.get("raise") or not self.ready:
             return
         for item, rule in self.db.get("priorities", {}).items():
+            if self.draining or not self.ready or not self.db.get("raise"):
+                break
             now = int(time.time())
             if now < rule["next"] or self.db.blocked("raise", item):
                 continue
             try:
                 current = await self.api.call("item", key=item)
-                if current.get("status") != "APPROVED":
+                if current.get("status") != "APPROVED" or not self.ready:
                     continue
                 prices = await self.api.call("priorities", key=item)
                 price = next((p for p in prices if p["id"] == rule["id"]), None)
@@ -153,7 +202,8 @@ class Engine:
                 cost = cents(price["price"])
                 budget = self.db.get("budget", 0)
                 if (
-                    not self.db.get("raise")
+                    not self.ready
+                    or not self.db.get("raise")
                     or self.db.get("priorities", {}).get(item) != rule
                 ):
                     continue
@@ -174,15 +224,18 @@ class Engine:
                     cost,
                     budget,
                 ):
+                    await self.recover(
+                        "raise:" + item, "Поднятие лота снова работает.", ("lot", item)
+                    )
                     await self.notify(
                         "lots",
                         "Лот поднят",
                         f"{current.get('name') or item} · {rub(cost)}",
                         ("lot", item),
                     )
-            except Exception:
-                await self.notify(
-                    "error",
+            except Exception:  # noqa: BLE001 - isolate each scheduled lot and record uncertain results
+                await self.warn(
+                    "raise:" + item,
                     "Поднятие не подтверждено",
                     "Проверьте журнал и состояние лота.",
                     ("lot", item),
@@ -200,7 +253,26 @@ class Engine:
         text = msg.get("text") or ""
         chat = body["chat_id"]
         name = user.get("username") or "Покупатель"
-        await self.notify("messages", name, text or "Вложение", ("chat", chat))
+        group = self.forum.group if self.forum and self.forum.enabled else None
+        if group and self.db.seen(group, chat, msg["id"]):
+            return
+        if not self.db.incoming(chat, msg["id"], name):
+            return
+        if self.replies:
+            self.replies.remember(chat, name)
+        mirrored = False
+        if group:
+            mirrored = await self.forum.mirror(chat, name, msg, expected_group=group)
+        hide_copy = mirrored and not self.db.get("forum_copy")
+        if not hide_copy or self.db.get("chats"):
+            await self.notify(
+                "messages",
+                "💬  " + name,
+                Card(quote=text or "Вложение"),
+                ("chat", chat, msg["id"]),
+                skip_owner=hide_copy,
+                attachments=media.links(msg),
+            )
         if not self.db.get("reply") or not text:
             return
         command = text.strip().casefold()
@@ -220,36 +292,60 @@ class Engine:
         )
 
     async def event(self, raw):
+        self.last_event = time.monotonic()
         kind, body = (raw, {}) if isinstance(raw, str) else next(iter(raw.items()))
         if kind == "Ready":
             self.ready = True
+            if self.login:
+                await self.login.monitor(self)
+        elif kind == "Synchronized":
+            await self.recover("sync", "Синхронизация с Playerok возобновлена.")
+            if body.get("reviews_available"):
+                self.db.set("reviews_error", None)
+                await self.recover("reviews", "Отзывы снова доступны.", ("reviews",))
         elif kind == "Connected":
             self.connected = True
+            await self.recover("gap", "Соединение с чатом восстановлено.")
+        elif kind == "Gap" and body.get("chat_id"):
+            await self.notify(
+                "error",
+                "Возможен пропуск сообщений",
+                "Проверьте историю диалога.",
+                ("chat", body["chat_id"]),
+            )
         elif kind == "Gap":
             self.connected = False
-            await self.notify(
-                "error", "Пропуск событий", "SDK выполняет сверку по HTTP."
+            await self.warn(
+                "gap", "Связь прервалась", "Проверяю пропущенные сообщения и сделки."
             )
         elif kind == "Message":
             await self.message(body)
         elif kind.startswith("Deal"):
-            if kind == "DealPaid":
-                await self.deliver(body["id"])
-            if kind in ("DealStatusChanged", "DealUpdated", "DealCreated"):
-                await self.restore(body)
+            try:
+                if kind == "DealPaid":
+                    await self.deliver(body["id"])
+                if kind in ("DealStatusChanged", "DealUpdated", "DealCreated"):
+                    await self.restore(body)
+            finally:
+                if self.forum and self.forum.enabled:
+                    await self.forum.order_event(body, paid=kind == "DealPaid")
             if kind in ("DealPaid", "DealProblem", "DealStatusChanged", "DealCreated"):
                 title = {
-                    "DealPaid": "Оплата",
-                    "DealProblem": "Проблема со сделкой",
-                    "DealStatusChanged": "Статус изменён",
-                    "DealCreated": "Новая сделка",
+                    "DealPaid": "💳  Заказ оплачен",
+                    "DealProblem": "⚠️  Открыт спор",
+                    "DealStatusChanged": "📦  Статус сделки изменился",
+                    "DealCreated": "🛍  Новая сделка",
                 }[kind]
-                await self.notify(
-                    "deals",
-                    title,
-                    f"{(body.get('item') or {}).get('name', 'Лот')} · {body.get('status', '')}",
-                    ("deal", body["id"]),
-                )
+                if kind != "DealCreated" or body.get("status") != "PAID":
+                    await self.notify(
+                        "deals",
+                        title,
+                        Card(
+                            (body.get("item") or {}).get("name") or "Лот",
+                            (("Статус", state(body)),),
+                        ),
+                        ("deal", body["id"]),
+                    )
         elif kind in ("ItemCreated", "ItemUpdated"):
             await self.notify(
                 "lots",
@@ -258,14 +354,21 @@ class Engine:
                 ("lot", body["id"]),
             )
         elif kind in ("ReviewCreated", "ReviewUpdated"):
+            self.db.set("reviews_error", None)
             await self.notify(
                 "reviews",
-                "Отзыв",
-                f"★ {body.get('rating', '—')} · {body.get('text') or ''}",
+                "⭐  Новый отзыв" if kind == "ReviewCreated" else "⭐  Отзыв изменён",
+                Card(stars(body), quote=body.get("text") or "Без комментария"),
+                ("reviews",),
             )
         elif kind == "ReviewsUnavailable":
-            await self.notify(
-                "error", "Отзывы недоступны", "Сохранён предыдущий снимок."
+            if not self.db.get("reviews_error"):
+                self.db.set("reviews_error", int(time.time()))
+            await self.warn(
+                "reviews",
+                "Отзывы недоступны",
+                "Повторю обновление автоматически.",
+                ("reviews",),
             )
         if self.db.get("plugins_on"):
             for name, path in local_plugins().items():
@@ -280,34 +383,117 @@ class Engine:
                     await asyncio.wait_for(
                         self.plugins[name].on_event(kind, body, self.notify), 10
                     )
-                except Exception:
-                    await self.notify("error", "Ошибка плагина", name)
+                    await self.recover(
+                        "plugin:" + name,
+                        "Плагин снова работает · " + name,
+                        ("plugins",),
+                    )
+                except Exception:  # noqa: BLE001 - isolate failures in third-party extensions
+                    await self.warn(
+                        "plugin:" + name, "Плагин не ответил", name, ("plugins",)
+                    )
+
+    async def handle_frame(self, frame):
+        if "warning" in frame:
+            reason = {
+                "auth": MANUAL["auth"],
+                "renewal": "Не удалось проверить или записать обновление сессии. Проверьте /cookies и доступ к каталогу данных.",
+                "limit": "Площадка временно ограничила частоту запросов.",
+                "storage": "Не удалось записать данные. Проверьте место на диске.",
+            }.get(frame["warning"], "Не удалось получить данные. Проверю ещё раз.")
+            renewal = frame["warning"] == "renewal"
+            if renewal:
+                self.db.set("renewal_failed_at", time.time())
+            await self.warn(
+                "renewal" if renewal else "sync",
+                "Не всё обновилось",
+                reason,
+                ("cookies",)
+                if frame["warning"] in ("auth", "renewal")
+                else ("health",),
+            )
+            return
+        try:
+            await self.event(frame["event"])
+        except Exception:  # noqa: BLE001 - defer unhandled events instead of acknowledging them
+            if frame["key"]:
+                await self.api.call("defer", key=frame["key"])
+            await self.warn(
+                "defer",
+                "Событие требует сверки",
+                "Проверьте журнал перед повтором.",
+                ("audit",),
+            )
+        else:
+            if frame["key"]:
+                await self.api.call("ack", key=frame["key"])
 
     async def watch(self):
         await self.api.call("listen")
+        self.problem = None
+        self.retry_at = None
         while True:
             frame = await self.api.events.get()
             if frame is None:
                 raise Failure("bridge")
-            if "warning" in frame:
-                await self.notify("error", "Проверка Playerok", frame["warning"])
-                continue
+            if "fatal" in frame:
+                raise Failure(frame["fatal"])
+            if frame.get("warning") in ("auth", "storage"):
+                raise Failure(frame["warning"])
+            if self.draining:
+                await asyncio.Future()  # cancelled by shutdown
+            async with self.event_lock:
+                if not self.draining:
+                    await self.handle_frame(frame)
+
+    async def supervise(self, startup_error=None):
+        """Recover the stream, never repeat a submitted command."""
+        attempt = 0
+        while True:
             try:
-                await self.event(frame["event"])
-            except Exception:
-                if frame["key"]:
-                    await self.api.call("defer", key=frame["key"])
-                await self.notify(
-                    "error",
-                    "Событие требует сверки",
-                    "Проверьте журнал перед повтором.",
-                    ("audit",),
+                if startup_error:
+                    reason, startup_error = startup_error, None
+                    raise Failure(reason)
+                if self.problem:
+                    await self.api.open()
+                await self.watch()
+            except (Failure, OSError, asyncio.TimeoutError, ValueError) as exc:
+                if self.ready:
+                    attempt = 0
+                self.ready = self.connected = False
+                reason = str(exc) if isinstance(exc, Failure) else "bridge"
+                if isinstance(exc, FileNotFoundError):
+                    reason = "missing"
+                self.problem = MANUAL.get(
+                    reason, "Потеряна связь с площадкой. Пробую подключиться заново."
                 )
-                continue
-            if frame["key"]:
-                await self.api.call("ack", key=frame["key"])
+                await self.api.close()
+                delay = (
+                    None
+                    if reason in MANUAL
+                    else BACKOFF[min(attempt, len(BACKOFF) - 1)]
+                )
+                self.retry_at = time.monotonic() + delay if delay is not None else None
+                attempt += 1
+                self.retry.clear()
+                await self.warn(
+                    "sync",
+                    "⏸  Магазин не на связи",
+                    self.problem,
+                    ("cookies",) if reason == "auth" else ("health",),
+                )
+                try:
+                    await asyncio.wait_for(self.retry.wait(), delay)
+                except asyncio.TimeoutError:
+                    pass
+                self.retry_at = None
 
     async def timer(self):
         while True:
             await asyncio.sleep(60)
-            await self.raise_lots()
+            if not self.draining:
+                async with self.timer_lock:
+                    if not self.draining:
+                        if self.login:
+                            await self.login.monitor(self)
+                        await self.raise_lots()

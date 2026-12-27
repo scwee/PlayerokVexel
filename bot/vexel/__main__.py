@@ -3,9 +3,21 @@ import logging
 import os
 import sys
 
-from .bridge import Bridge, Failure
-from .config import STATE, SetupError, load, wizard
-from .store import Store
+from .bridge import Bridge, Connection, Failure
+from .config import (
+    HELPER_COUNT,
+    STATE,
+    SetupError,
+    change_cookies,
+    launch_command,
+    load,
+    setup_helpers,
+    token_id,
+    wizard,
+)
+from .credentials import LoginError, active_account, seller_dir
+from .plugins import PluginError, approve
+from .store import BindingError, Store
 
 
 def lock():
@@ -23,109 +35,250 @@ def lock():
     return file
 
 
+def helper_bots(cfg):
+    """A missing or invalid helper configuration must never disable the panel."""
+    from aiogram import Bot
+
+    tokens = cfg.get("helpers")
+    if not isinstance(tokens, list) or len(tokens) != HELPER_COUNT:
+        return []
+    identities = {token_id(t) for t in [cfg["token"], *tokens]}
+    if None in identities or len(identities) != HELPER_COUNT + 1:
+        return []
+    from .forum import TopicSession
+
+    return [Bot(t, session=TopicSession()) for t in tokens]
+
+
 async def run(mode):
     from aiogram import Bot, Dispatcher
-    from aiogram.types import BotCommand
+    from aiogram.exceptions import (
+        TelegramAPIError,
+        TelegramNotFound,
+        TelegramUnauthorizedError,
+    )
+    from aiogram.types import BotCommand, BotCommandScopeAllPrivateChats
 
+    from .forum import TIMEOUT, Forum, ForumError
     from .panel import Panel
 
     cfg = load()
-    api = Bridge()
+    owner = cfg["owner"]
+    expected = (
+        active_account(STATE, owner) if (STATE / "session.cookies").is_file() else None
+    )
+    directory = seller_dir(STATE, owner, expected)
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    api = Connection(
+        lambda: Bridge(owner=owner, root=STATE, directory=directory, expected=expected)
+    )
+    api.account = expected
     bot = Bot(cfg["token"])
+    helpers = []
     tasks = []
     db = None
+    panel = None
     try:
-        await api.open()
-        db = Store(STATE / "panel.sqlite", cfg["owner"], api.account)
+        try:
+            await api.open()
+        except Failure as exc:
+            # Keep the private recovery controls available even after a cold start.
+            if mode != "run" or not expected or str(exc) != "auth":
+                raise
+        except FileNotFoundError as exc:
+            raise SetupError(
+                "Исполняемый файл SDK не найден. Запустите установщик заново."
+            ) from exc
+        db = Store(directory / "panel.sqlite", owner, api.account)
         if mode == "import":
             item, path = sys.argv[2:]
             await api.call("item", key=item)
-            with open(path, encoding="utf-8-sig") as file:
-                print("Добавлено:", db.put(item, file))
+            print("Добавлено:", db.import_file(item, path))
             return
-        await bot.get_me()
-        panel = Panel(bot, cfg["owner"], db, api)
+        try:
+            await bot.get_me()
+        except (TelegramUnauthorizedError, TelegramNotFound) as exc:
+            raise SetupError(
+                f"Telegram отклонил токен основного бота. Обновите его через {launch_command('setup')}."
+            ) from exc
+        except (TelegramAPIError, OSError, asyncio.TimeoutError) as exc:
+            raise SetupError(
+                "Telegram недоступен. Проверьте подключение и повторите запуск."
+            ) from exc
+        helpers = helper_bots(cfg)
         if mode == "check":
+            forum = Forum(bot, helpers, db, api, cfg["owner"], None)
+            if cfg.get("helpers") or forum.group:
+                try:
+                    if forum.group:
+                        await forum.inspect(forum.group)
+                        print("Доступ к закрытой группе и права помощников проверены.")
+                    else:
+                        await asyncio.wait_for(forum.identities(), TIMEOUT)
+                        print(
+                            "Четыре помощника доступны. Для подключения группы откройте /sync."
+                        )
+                except ForumError as exc:
+                    print(f"Чаты в группе недоступны. {exc}")
+                except (TelegramAPIError, OSError, asyncio.TimeoutError):
+                    print("Не удалось проверить помощников. Личная панель доступна.")
             print(
-                "Telegram и Playerok доступны. Публикаций и отправки сообщений не было."
+                "Основной бот и Playerok доступны. Публикаций и отправки сообщений не было."
             )
             return
+        panel = Panel(bot, owner, db, api, helpers=helpers, root=STATE)
         dispatcher = Dispatcher()
         dispatcher.include_router(panel.router)
         commands = {
-            "updates": "Обновления Vexel",
-            "menu": "Панель продавца",
+            "menu": "Мой магазин",
             "chats": "Чаты",
+            "inbox": "Ждут ответа",
+            "quick": "Быстрые ответы",
+            "pins": "Закреплённые чаты",
             "deals": "Сделки",
             "lots": "Лоты",
-            "settings": "Автоматизация",
+            "stock": "Остатки и пополнение",
+            "reviews": "Отзывы",
+            "sync": "Чаты в группе",
+            "settings": "Настройки и автоматизация",
+            "cookies": "Вход в Playerok",
+            "notifications": "Уведомления",
             "plugins": "Плагины",
-            "status": "Профиль",
+            "profile": "Профиль и статистика",
+            "health": "Состояние",
+            "audit": "Журнал и история",
+            "updates": "Обновления",
+            "restart": "Перезапустить бота",
             "cancel": "Отменить ввод",
             "help": "Помощь",
         }
-        await bot.set_my_commands(
-            [BotCommand(command=c, description=d) for c, d in commands.items()]
-        )
+        try:
+            await bot.set_my_commands(
+                [BotCommand(command=c, description=d) for c, d in commands.items()],
+                scope=BotCommandScopeAllPrivateChats(),
+            )
+            # Retire the global menu published by older installations.
+            if db.get("private_menu") != bot.id:
+                await bot.delete_my_commands()
+                db.set("private_menu", bot.id)
+        except (TelegramAPIError, OSError, asyncio.TimeoutError):
+            print(
+                "Меню команд не обновилось. Откройте личный чат и отправьте /menu.",
+                flush=True,
+            )
+        if os.environ.pop("VEXEL_RESTARTED", None):
+            try:
+                await panel.open(("home",))
+            except (TelegramAPIError, OSError, asyncio.TimeoutError):
+                print("Не удалось прислать меню. Откройте /menu вручную.", flush=True)
         print("Playerok Vexel запущен. Для управления откройте /menu.", flush=True)
+        polling = asyncio.create_task(
+            dispatcher.start_polling(
+                bot,
+                allowed_updates=dispatcher.resolve_used_update_types(),
+                handle_as_tasks=False,
+                close_bot_session=False,
+            )
+        )
         tasks = [
-            asyncio.create_task(panel.engine.watch()),
+            polling,
+            asyncio.create_task(
+                panel.engine.supervise("auth" if api.offline else None)
+            ),
             asyncio.create_task(panel.updates.watch()),
             asyncio.create_task(panel.engine.timer()),
-            asyncio.create_task(
-                dispatcher.start_polling(
-                    bot,
-                    allowed_updates=["message", "callback_query"],
-                    handle_as_tasks=False,
-                    close_bot_session=False,
-                )
-            ),
+            asyncio.create_task(panel.forum.monitor()),
+            asyncio.create_task(panel.restart.wait()),
         ]
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
             task.result()
+        if panel.restart.is_set() and not polling.done():
+            await dispatcher.stop_polling()
+        return panel.restart.is_set()
     finally:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        await api.close()
-        if db:
-            db.db.close()
-        await bot.session.close()
+        if panel:
+            panel.login.clear()
+            panel.editor.clear()
+            await panel.cancel_profile()
+        try:
+            await api.close()
+        finally:
+            if db:
+                db.db.close()
+            await asyncio.gather(
+                *(client.session.close() for client in (bot, *helpers))
+            )
 
 
 def main():
     os.umask(0o077)
-    if sys.stdout.isatty() and not os.getenv("VEXEL_BANNER_SHOWN"):
+    mode = sys.argv[1] if len(sys.argv) > 1 else "run"
+    if (
+        mode in ("run", "setup")
+        and sys.stdout.isatty()
+        and not os.getenv("VEXEL_BANNER_SHOWN")
+    ):
         from .banner import intro
 
         intro()
     logging.disable(logging.CRITICAL)
-    mode = sys.argv[1] if len(sys.argv) > 1 else "run"
     try:
+        if mode == "approve":
+            if len(sys.argv) != 4:
+                raise SetupError("Укажите имя и контрольную сумму из сообщения бота.")
+            approve(*sys.argv[2:])
+            print("Плагин установлен. Включите его в разделе «Плагины».")
+            return
+        if mode not in ("run", "setup", "helpers", "check", "import", "cookies"):
+            raise SetupError(
+                "Команды запуска — run, setup, cookies, helpers, check, import, approve."
+            )
         with lock():
+            if mode == "cookies":
+                change_cookies()
+                return
+            if mode == "helpers":
+                if not (STATE / "config.json").exists():
+                    raise SetupError(
+                        "Сначала запустите настройку — bash start.sh setup или Start.bat setup."
+                    )
+                setup_helpers()
+                return
             if mode == "setup" or not (STATE / "config.json").exists():
                 wizard()
                 if mode == "setup":
+                    print(
+                        "Чтобы запустить бота, выполните bash start.sh или Start.bat."
+                    )
                     return
-            if mode not in ("run", "check", "import"):
-                raise ValueError()
-            asyncio.run(run(mode))
+            restart = asyncio.run(run(mode))
+        if restart:
+            os.environ["VEXEL_BANNER_SHOWN"] = "1"
+            os.environ["VEXEL_RESTARTED"] = "1"
+            os.execv(sys.executable, [sys.executable, "-m", "vexel", "run"])
     except KeyboardInterrupt:
         return
-    except SetupError as exc:
+    except (SetupError, PluginError, LoginError) as exc:
         sys.exit(str(exc))
     except EOFError:
         sys.exit("Ввод прерван. Запустите настройку снова в интерактивном терминале.")
     except BlockingIOError:
         sys.exit("Playerok Vexel уже запущен. Остановите его перед настройкой.")
+    except BindingError:
+        sys.exit(
+            "База принадлежит другому владельцу или аккаунту. Проверьте ID и сессию. Для нового аккаунта укажите отдельный каталог VEXEL_HOME."
+        )
     except Failure as exc:
         if str(exc) == "auth":
             sys.exit(
                 "Playerok отклонил сессию. Обновите cookies через bash start.sh setup или Start.bat setup."
             )
         sys.exit(f"Playerok недоступен ({exc}). Проверьте сессию и сеть.")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - never print raw exceptions containing credentials
         sys.exit(
             f"Playerok Vexel: {type(exc).__name__}. Проверьте настройки, права, подключение и привязку аккаунта."
         )

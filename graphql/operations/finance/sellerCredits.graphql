@@ -1,0 +1,24 @@
+query sellerCredits($pagination: Pagination, $filter: TransactionFilter!) {
+  sellerCredits: transactions(pagination: $pagination, filter: $filter) {
+    edges {
+      node {
+        id
+        operation
+        direction
+        status
+        value
+        fee
+        statusExpirationDate
+        props {
+          dealId
+          alreadySpent
+        }
+      }
+    }
+    pageInfo {
+      endCursor
+      hasNextPage
+    }
+    totalCount
+  }
+}
