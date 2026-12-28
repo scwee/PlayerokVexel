@@ -1,12 +1,10 @@
 import asyncio
-import importlib.util
 import logging
 import time
-from pathlib import Path
 
 from . import media
 from .bridge import Failure
-from .config import STATE
+from .plugin_events import Plugins
 from .diagnostics import log
 from .labels import stars, state, when
 from .profile import offset_name, seller_offset
@@ -53,20 +51,6 @@ def delivery_target(deal):
     }
 
 
-def local_plugins():
-    folder = STATE / "plugins"
-    if folder.is_symlink():
-        return {}
-    return {
-        f.stem: f
-        for f in folder.glob("*.py")
-        if f.stem.isidentifier()
-        and not f.stem.startswith("_")
-        and not f.is_symlink()
-        and f.is_file()
-    }
-
-
 class Engine:
     def __init__(self, db, api, notify, forum=None, replies=None, login=None):
         self.db = db
@@ -79,7 +63,7 @@ class Engine:
         self.draining = False
         self.event_lock = asyncio.Lock()
         self.timer_lock = asyncio.Lock()
-        self.plugins = {}
+        self.plugins = Plugins(db, notify)
         self.ready = False
         self.connected = False
         self.problem = None
@@ -118,7 +102,7 @@ class Engine:
             await self.api.call(op, **params)
         return True
 
-    async def deliver(self, deal_id, expected=None):
+    async def deliver(self, deal_id, expected=None, *, decision=None):
         if not self.db.get("delivery") or self.db.refund_blocked(deal_id):
             return False
         deal = await self.api.call("deal", key=deal_id)
@@ -132,6 +116,11 @@ class Engine:
         code = item["id"]
         rule = self.db.get("products", {}).get(code)
         if not rule or not self.db.get("delivery"):
+            return False
+        if decision and (
+            self.db.get("delivery_plugin") != decision[0]
+            or not self.plugins.current(*decision)
+        ):
             return False
         content = self.db.reserve(code, deal_id)
         if content is None:
@@ -394,6 +383,7 @@ class Engine:
     async def event(self, raw):
         """Return True when the owner must reconcile a failed delivery."""
         defer = False
+        deciding = None
         self.last_event = time.monotonic()
         kind, body = (raw, {}) if isinstance(raw, str) else next(iter(raw.items()))
         if kind == "Ready":
@@ -446,7 +436,25 @@ class Engine:
             try:
                 if kind == "DealPaid":
                     try:
-                        await self.deliver(body["id"])
+                        deciding = self.db.get("delivery_plugin")
+                        if deciding and self.db.get("delivery"):
+                            plugin = None
+                            if sale(body, self.api.account):
+                                plugin = await self.plugins.decide(deciding, body)
+                            if not plugin or not await self.deliver(
+                                body["id"],
+                                delivery_target(body),
+                                decision=(deciding, plugin),
+                            ):
+                                defer = True
+                                await self.notify(
+                                    "error",
+                                    "Проверьте оплаченный заказ",
+                                    "Плагин не подтвердил выдачу или условия изменились. Проверьте заказ и /audit вручную.",
+                                    ("deal", body["id"]),
+                                )
+                        elif not deciding:
+                            await self.deliver(body["id"])
                     except Exception as exc:  # noqa: BLE001 - keep the payment and plugin path alive
                         defer = True
                         await self.delivery_error(body["id"], exc)
@@ -480,29 +488,7 @@ class Engine:
                 "Повторю обновление автоматически.",
                 ("reviews",),
             )
-        if self.db.get("plugins_on"):
-            for name, path in local_plugins().items():
-                if not self.db.get("plugins", {}).get(name):
-                    continue
-                try:
-                    if name not in self.plugins:
-                        spec = importlib.util.spec_from_file_location(name, Path(path))
-                        module = importlib.util.module_from_spec(spec)
-                        spec.loader.exec_module(module)
-                        self.plugins[name] = module
-                    await asyncio.wait_for(
-                        self.plugins[name].on_event(kind, body, self.notify), 10
-                    )
-                    await self.recover(
-                        "plugin:" + name,
-                        "Плагин снова работает · " + name,
-                        ("plugins",),
-                    )
-                except Exception:  # noqa: BLE001 - isolate failures in third-party extensions
-                    await self.warn(
-                        "plugin:" + name, "Плагин не ответил", name, ("plugins",)
-                    )
-
+        await self.plugins.dispatch(kind, body, deciding)
         return defer
 
     async def handle_frame(self, frame):

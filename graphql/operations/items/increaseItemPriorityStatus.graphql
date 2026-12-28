@@ -1,6 +1,0 @@
-mutation increaseItemPriorityStatus($input: PublishItemInput!, $showForbiddenImage: Boolean) {
-  increaseItemPriorityStatus(input: $input) {
-    ...RegularItem
-    __typename
-  }
-}

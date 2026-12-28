@@ -1,5 +1,0 @@
-fragment PartialUser on User {
-  id
-  unreadChatsCounter
-  __typename
-}

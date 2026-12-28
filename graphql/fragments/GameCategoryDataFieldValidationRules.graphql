@@ -1,7 +1,0 @@
-fragment GameCategoryDataFieldValidationRules on GameCategoryDataFieldValidationRules {
-  id
-  minLength
-  maxLength
-  regExp
-  __typename
-}

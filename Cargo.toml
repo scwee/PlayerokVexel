@@ -6,7 +6,7 @@ license = "MIT"
 description = "Unofficial async Playerok GraphQL client"
 repository = "https://github.com/scwee/PlayerokVexel"
 readme = "docs/sdk.md"
-include = ["/src/**", "/build.rs", "/graphql/**", "/examples/**", "/LICENSE", "/README.md", "/docs/sdk.md", "/docs/vexel.svg", "/PERFORMANCE.md", "/Cargo.lock", "!.DS_Store"]
+include = ["/src/**", "/build.rs", "/examples/**", "/LICENSE", "/README.md", "/docs/sdk.md", "/docs/vexel.svg", "/PERFORMANCE.md", "/Cargo.lock", "!.DS_Store"]
 
 [features]
 sqlite = ["dep:rusqlite"]

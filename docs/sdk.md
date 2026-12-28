@@ -184,7 +184,7 @@ cargo build --example profile
 textutil -convert txt -format rtf -stdout "$PLAYEROK_COOKIES_FILE" | PLAYEROK_COOKIES_FILE=/dev/stdin target/debug/examples/profile
 ```
 
-Файлы операций и фрагментов находятся в [graphql](../graphql/). Порядок сборки документов определяет [manifest.json](../graphql/manifest.json). Скрипт [build.rs](../build.rs) сверяет хеши с [persisted.json](../graphql/persisted.json).
+[Реестр запросов](../src/operations.json) хранит тексты операций и фрагментов в `documents`, порядок сборки в `operations` и контрольные хеши APQ в `persisted`. Скрипт [build.rs](../build.rs) собирает документы и проверяет хеши.
 
 ```sh
 cargo fmt --check

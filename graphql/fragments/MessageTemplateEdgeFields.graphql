@@ -1,8 +1,0 @@
-fragment MessageTemplateEdgeFields on MessageTemplateEdge {
-  cursor
-  node {
-    ...MessageTemplate
-    __typename
-  }
-  __typename
-}

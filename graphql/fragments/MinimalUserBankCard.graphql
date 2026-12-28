@@ -1,8 +1,0 @@
-fragment MinimalUserBankCard on UserBankCard {
-  id
-  cardFirstSix
-  cardLastFour
-  cardType
-  isChosen
-  __typename
-}

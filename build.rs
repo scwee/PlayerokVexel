@@ -1,18 +1,22 @@
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, env, fs, path::PathBuf};
 fn main() {
-    println!("cargo:rerun-if-changed=graphql");
-    let read = |file: &str| fs::read_to_string(format!("graphql/{file}")).unwrap();
+    println!("cargo:rerun-if-changed=src/operations.json");
+    let mut registry: serde_json::Value =
+        serde_json::from_str(include_str!("src/operations.json")).unwrap();
+    let documents: BTreeMap<String, String> =
+        serde_json::from_value(registry["documents"].take()).unwrap();
     let manifest: BTreeMap<String, Vec<String>> =
-        serde_json::from_str(&read("manifest.json")).unwrap();
-    let hashes: BTreeMap<String, String> = serde_json::from_str(&read("persisted.json")).unwrap();
+        serde_json::from_value(registry["operations"].take()).unwrap();
+    let hashes: BTreeMap<String, String> =
+        serde_json::from_value(registry["persisted"].take()).unwrap();
     let mut code = String::from(
         "pub(crate) fn operation(name:&str)->(&'static str,&'static str){match name{\n",
     );
-    for (name, files) in &manifest {
-        let text = files
+    for (name, parts) in &manifest {
+        let text = parts
             .iter()
-            .map(|f| read(f).trim().to_owned())
+            .map(|key| documents[key].trim())
             .collect::<Vec<_>>()
             .join("\n\n");
         let hash = format!("{:x}", Sha256::digest(&text));

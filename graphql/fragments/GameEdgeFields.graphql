@@ -1,8 +1,0 @@
-fragment GameEdgeFields on GameEdge {
-  cursor
-  node {
-    ...GameEdgeNode
-    __typename
-  }
-  __typename
-}

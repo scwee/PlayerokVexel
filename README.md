@@ -110,6 +110,6 @@ playerok-sdk = { path = "../PlayerokVexel" }
 
 ---
 
-[Для разработчиков](CONTRIBUTING.md) · [История изменений](docs/changes-0.2.0.md) · [Измерения](PERFORMANCE.md) · [Лицензия MIT](LICENSE)
+[Что изменилось и как работает бот](docs/how-it-works.md) · [Для разработчиков](CONTRIBUTING.md) · [История изменений](docs/changes-0.2.0.md) · [Измерения](PERFORMANCE.md) · [Лицензия MIT](LICENSE)
 
 Независимый проект. Vexel не связан с администрацией Playerok.

@@ -1,6 +1,0 @@
-mutation reportDealProblem($input: ReportDealProblemInput!, $showForbiddenImage: Boolean) {
-  reportDealProblem(input: $input) {
-    ...RegularItemDeal
-    __typename
-  }
-}

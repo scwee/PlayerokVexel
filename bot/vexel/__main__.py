@@ -18,7 +18,6 @@ from .config import (
 )
 from .credentials import LoginError, active_account, seller_dir
 from .diagnostics import configure, log, safe_reason
-from .plugins import PluginError, approve
 from .store import BindingError, Store
 
 
@@ -183,6 +182,7 @@ async def run(mode):
             "plugins": "Плагины",
             "profile": "Профиль и статистика",
             "health": "Состояние",
+            "cleanup": "Очистка и оптимизация",
             "audit": "Журнал и история",
             "updates": "Обновления",
             "restart": "Перезапустить бота",
@@ -224,6 +224,7 @@ async def run(mode):
                 panel.engine.supervise("auth" if api.offline else None)
             ),
             asyncio.create_task(panel.updates.watch()),
+            asyncio.create_task(panel.cleanup.watch()),
             asyncio.create_task(panel.engine.timer()),
             asyncio.create_task(panel.forum.monitor()),
             asyncio.create_task(panel.restart.wait()),
@@ -267,15 +268,9 @@ def main():
         intro()
     configure()
     try:
-        if mode == "approve":
-            if len(sys.argv) != 4:
-                raise SetupError("Укажите имя и контрольную сумму из сообщения бота.")
-            approve(*sys.argv[2:])
-            print("Плагин установлен. Включите его в разделе «Плагины».")
-            return
         if mode not in ("run", "setup", "helpers", "check", "import", "cookies"):
             raise SetupError(
-                "Команды запуска — run, setup, cookies, helpers, check, import, approve."
+                "Команды запуска — run, setup, cookies, helpers, check, import."
             )
         with lock():
             if mode == "cookies":
@@ -308,7 +303,7 @@ def main():
         return
     except NetworkUnavailable as exc:
         sys.exit(str(exc))
-    except (SetupError, PluginError, LoginError) as exc:
+    except (SetupError, LoginError) as exc:
         configuration_error(str(exc))
     except EOFError:
         sys.exit("Ввод прерван. Запустите настройку снова в интерактивном терминале.")

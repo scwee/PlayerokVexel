@@ -42,3 +42,10 @@ Thumbs.db
 # Private working notes and migration reports
 /context.md
 /legacy/python/*.md
+[Ss][Ee][Ss][Ss][Ii][Oo][Nn].md
+[Aa][Gg][Ee][Nn][Tt][Ss].md
+[Cc][Oo][Nn][Tt][Ee][Xx][Tt].md
+[Cc][Ll][Aa][Uu][Dd][Ee].md
+[Cc][Oo][Dd][Ee][Xx].md
+.agents/**/*.md
+.codex/**/*.md

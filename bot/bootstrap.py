@@ -10,6 +10,7 @@ import tempfile
 import time
 
 from vexel.banner import display
+from vexel.build_cache import building
 
 BOT = Path(__file__).resolve().parent
 ROOT = BOT.parent
@@ -72,7 +73,7 @@ def main():
             step(2, "Окружение Python", [sys.executable, "-m", "venv", "--copies", env])
         step(
             3,
-            "aiogram + Rich",
+            "aiogram + Rich + psutil",
             [
                 python,
                 "-m",
@@ -85,36 +86,37 @@ def main():
                 BOT / "requirements.txt",
             ],
         )
-        step(
-            4,
-            "Сборка Rust SDK",
-            [
-                "cargo",
-                "build",
-                "--release",
-                "--locked",
-                "--manifest-path",
-                BOT / "bridge/Cargo.toml",
-                "--target-dir",
-                ROOT / "target",
-            ],
-        )
-        step(
-            5,
-            "Проверка загрузки бота",
-            [python, "-B", "-c", "import vexel.__main__, vexel.panel"],
-            BOT,
-        )
-        runtime = args.stage or BOT / ".runtime"
-        runtime.mkdir(exist_ok=True)
-        fd, name = tempfile.mkstemp(dir=runtime)
-        os.close(fd)
-        temp = Path(name)
-        try:
-            shutil.copy2(ROOT / "target/release" / binary, temp)
-            temp.replace(runtime / binary)
-        finally:
-            temp.unlink(missing_ok=True)
+        with building() as output:
+            step(
+                4,
+                "Сборка Rust SDK",
+                [
+                    "cargo",
+                    "build",
+                    "--release",
+                    "--locked",
+                    "--manifest-path",
+                    BOT / "bridge/Cargo.toml",
+                    "--target-dir",
+                    output,
+                ],
+            )
+            step(
+                5,
+                "Проверка загрузки бота",
+                [python, "-B", "-c", "import vexel.__main__, vexel.panel"],
+                BOT,
+            )
+            runtime = args.stage or BOT / ".runtime"
+            runtime.mkdir(exist_ok=True)
+            fd, name = tempfile.mkstemp(dir=runtime)
+            os.close(fd)
+            temp = Path(name)
+            try:
+                shutil.copy2(output / "release" / binary, temp)
+                temp.replace(runtime / binary)
+            finally:
+                temp.unlink(missing_ok=True)
         draw("Playerok Vexel  /  Готово", final=True)
     if not args.build_only:
         os.environ["VEXEL_BANNER_SHOWN"] = "1"

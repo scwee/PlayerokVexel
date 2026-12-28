@@ -1,9 +1,0 @@
-fragment RegularGameCategoryAgreement on GameCategoryAgreement {
-  description
-  gameCategoryId
-  gameCategoryObtainingTypeId
-  iconType
-  id
-  sequence
-  __typename
-}

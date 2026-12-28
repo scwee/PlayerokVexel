@@ -1,6 +1,0 @@
-query gameCategoryDataFields($pagination: Pagination, $filter: GameCategoryDataFieldFilter!) {
-  gameCategoryDataFields(pagination: $pagination, filter: $filter) {
-    ...GameCategoryDataFieldList
-    __typename
-  }
-}

@@ -12,6 +12,7 @@ from .ui import HOME, button
 
 # Reads can be abandoned on navigation. Submitted writes must finish exactly once.
 WRITES = {
+    "cleanup_run",
     "reply",
     "sent",
     "price",
@@ -29,6 +30,8 @@ WRITES = {
     "group",
 }
 READS = {
+    "cleanup_preview",
+    "cleanup_analysis",
     "items",
     "chats",
     "reviews",

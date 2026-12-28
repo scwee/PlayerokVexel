@@ -1,3 +1,0 @@
-mutation getEmailAuthCode($email: String!) {
-  getEmailAuthCode(input: {email: $email})
-}

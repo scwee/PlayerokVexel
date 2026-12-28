@@ -1,8 +1,0 @@
-fragment MinimalUserBankCardEdge on UserBankCardEdge {
-  cursor
-  node {
-    ...MinimalUserBankCard
-    __typename
-  }
-  __typename
-}

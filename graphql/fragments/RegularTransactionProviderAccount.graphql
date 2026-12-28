@@ -1,8 +1,0 @@
-fragment RegularTransactionProviderAccount on TransactionProviderAccount {
-  id
-  value
-  userId
-  providerId
-  paymentMethodId
-  __typename
-}

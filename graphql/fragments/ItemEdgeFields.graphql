@@ -1,8 +1,0 @@
-fragment ItemEdgeFields on ItemProfileEdge {
-  cursor
-  node {
-    ...ItemEdgeNode
-    __typename
-  }
-  __typename
-}

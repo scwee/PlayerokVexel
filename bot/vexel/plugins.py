@@ -1,11 +1,12 @@
-"""Receive plugin sources without importing them. Installation is local only."""
+"""Receive plugin sources without importing them. Only the sandbox may execute a plugin."""
 
-import ast
 import asyncio
 import hashlib
 import io
+import json
 import os
 import re
+import secrets
 import tempfile
 from pathlib import Path
 
@@ -27,28 +28,59 @@ def validate_name(name):
         )
 
 
+RIGHTS = {
+    "payments": "События оплаты",
+    "messages": "Текст входящих сообщений",
+    "user": "ID и ник покупателя в событиях",
+    "stock": "Остаток оплаченного лота",
+    "notify": "Сигнал владельцу по шаблону",
+    "delivery": "Решать по всем автовыдачам",
+}
+
+
+def label(text):
+    return (
+        isinstance(text, str)
+        and re.fullmatch(r"[а-яА-ЯёЁa-zA-Z0-9 _-]{1,36}", text)
+        and text.strip()
+    )
+
+
 def validate_source(source):
-    if not 0 < len(source) <= LIMIT:
-        raise PluginError("Размер файла должен быть от 1 байта до 128 КиБ.")
+    # Parse a bounded JSON comment only. No Python parser or imports on the host.
     try:
-        tree = ast.parse(source.decode("utf-8-sig"))
-    except (ValueError, SyntaxError, RecursionError, UnicodeError) as exc:
-        raise PluginError("Проверьте синтаксис Python и кодировку UTF-8.") from exc
-    handlers = [
-        node
-        for node in tree.body
-        if isinstance(node, ast.AsyncFunctionDef) and node.name == "on_event"
-    ]
-    if len(handlers) == 1:
-        args = handlers[0].args
-        count = len(args.posonlyargs) + len(args.args)
+        if not 0 < len(source) <= LIMIT:
+            raise ValueError
+        line = source.decode("utf-8-sig").split("\n", 1)[0]
+        if len(line) > 4096 or not line.startswith("# vexel: "):
+            raise ValueError
+        meta = json.loads(line[9:])
+        if not isinstance(meta, dict) or not label(meta.get("name")):
+            raise ValueError
+        rights = meta["permissions"]
         if (
-            count - len(args.defaults) <= 3
-            and (count >= 3 or args.vararg)
-            and None not in args.kw_defaults
+            not isinstance(rights, list)
+            or not rights
+            or not set(rights) <= RIGHTS.keys()
+            or len(set(rights)) != len(rights)
         ):
-            return
-    raise PluginError("Нужна функция async def on_event(kind, body, notify).")
+            raise ValueError
+        options = meta.get("settings", {})
+        if not isinstance(options, dict) or len(options) > 12:
+            raise ValueError
+        for key, field in options.items():
+            if (
+                not re.fullmatch("[a-z][a-z0-9_]{0,30}", key)
+                or not isinstance(field, dict)
+                or not label(field["label"])
+                or field["type"] not in ("secret", "text", "toggle")
+            ):
+                raise ValueError
+        return dict(name=meta["name"], permissions=rights, settings=options)
+    except (ValueError, TypeError, KeyError, RecursionError) as exc:
+        raise PluginError(
+            "Нужен .py с заголовком # vexel: и корректным описанием разрешений и настроек."
+        ) from exc
 
 
 class Buffer(io.BytesIO):
@@ -88,7 +120,7 @@ async def receive(bot, document):
     inbox = folder("plugin-inbox")
     if len(list(inbox.glob("*.py"))) >= 20:
         raise PluginError("В очереди уже 20 файлов. Проверьте их на сервере.")
-    if (folder("plugins") / name).exists() or (inbox / name).exists():
+    if (inbox / name).exists():
         raise PluginError(
             "Такой файл уже есть в очереди или установлен. Используйте другое имя."
         )
@@ -135,10 +167,36 @@ def discard(name, digest):
     path.unlink()
 
 
-def approve(name, digest):
+def installed(db):
+    return db.get("sandbox_plugins", {})
+
+
+def get(db, ident):
+    plugin = installed(db).get(ident)
+    if not plugin:
+        raise PluginError("Плагин удалён. Откройте список заново.")
+    return plugin
+
+
+def save(db, ident, plugin):
+    if plugin:
+        plugin["revision"] = secrets.token_hex(8)
+    db.update("sandbox_plugins", ident, plugin)
+
+
+def install(db, name, digest):
     path, source, actual = queued(name)
-    if actual != digest:
-        raise PluginError("SHA-256 не совпадает. Проверьте содержимое файла.")
-    validate_source(source)
-    save_new(folder("plugins") / name, source)
+    if digest != actual:
+        raise PluginError("Файл изменился.")
+    plugin = validate_source(source)
+    current = installed(db)
+    if len(current) >= 20 or any(
+        p["name"] == plugin["name"] or p["file"] == name for p in current.values()
+    ):
+        raise PluginError("Имя занято или достигнут лимит в 20 плагинов.")
+    ident = secrets.token_hex(12)
+    plugin.update(file=name, digest=digest, enabled=False, grants=[], values={})
+    db.set("plugin_source:" + ident, source.decode("utf-8"))
+    save(db, ident, plugin)
     path.unlink()
+    return ident

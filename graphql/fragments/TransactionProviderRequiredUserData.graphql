@@ -1,6 +1,0 @@
-fragment TransactionProviderRequiredUserData on TransactionProviderRequiredUserData {
-  email
-  phoneNumber
-  eripAccountNumber
-  __typename
-}

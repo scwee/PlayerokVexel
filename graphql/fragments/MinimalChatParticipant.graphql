@@ -1,6 +1,0 @@
-fragment MinimalChatParticipant on UserFragment {
-  id
-  username
-  role
-  __typename
-}

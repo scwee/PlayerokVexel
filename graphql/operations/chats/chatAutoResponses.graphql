@@ -1,6 +1,0 @@
-query chatAutoResponses($pagination: Pagination, $filter: ChatAutoResponseFilter!) {
-  chatAutoResponses(pagination: $pagination, filter: $filter) {
-    ...ChatAutoResponseList
-    __typename
-  }
-}

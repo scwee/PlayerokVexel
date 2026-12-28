@@ -1,4 +1,0 @@
-fragment ChatParticipant on UserFragment {
-  ...RegularUserFragment
-  __typename
-}

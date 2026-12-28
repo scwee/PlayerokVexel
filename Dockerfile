@@ -1,7 +1,6 @@
 FROM rust:1-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock build.rs ./
-COPY graphql graphql
 COPY src src
 COPY bot/bridge bot/bridge
 RUN cargo build --locked --release --manifest-path bot/bridge/Cargo.toml --target-dir target

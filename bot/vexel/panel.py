@@ -1,4 +1,5 @@
 import asyncio
+import re
 import time
 from dataclasses import replace
 from decimal import InvalidOperation
@@ -7,11 +8,12 @@ from aiogram import Router
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import CallbackQuery, Message
 
-from . import __version__, lots, media
-from .automation import Engine, delivery_target, local_plugins, sale
+from . import __version__, lots, media, plugin_menu, resources
+from .automation import Engine, delivery_target, sale
 from .bridge import Failure
 from .catalog import Catalog
-from .config import STATE, launch_command
+from .cleanup import Cleanup
+from .config import STATE
 from .forum import Forum, ForumError, owner_message
 from .forum_menu import ACTIONS as FORUM_ACTIONS
 from .forum_menu import ForumMenu
@@ -20,7 +22,7 @@ from .journal import Journal
 from .labels import duration, flag, money
 from .login import Login, looks_sensitive
 from .outbox import Notice, Outbox
-from .plugins import PluginError, discard, inbox_files, queued, receive
+from .plugins import PluginError, discard, inbox_files, installed, queued, receive
 from .refunds import Refunds
 from .replies import Replies
 from .store import cents, rub
@@ -73,6 +75,8 @@ ERRORS = {
 
 def input_back(step):
     kind, *args = step
+    if kind == "plugin_field":
+        return ("plugin_settings", args[0])
     if kind == "shortcut":
         return ("quick", *args)
     if kind == "shortcut_edit":
@@ -92,6 +96,7 @@ def input_back(step):
 
 class Panel:
     def __init__(self, bot, owner, db, api, helpers=(), *, root=STATE):
+        self.root = root
         self.ui = UI(bot, db, owner)
         self.editor = lots.Editor(api, db, bot)
         self.login = Login(root, owner, api, self.ui)
@@ -106,6 +111,7 @@ class Panel:
         self.journal = Journal(db, api)
         self.outbox = Outbox(db, self._send_notice)
         self.engine = Engine(db, api, self.notify, self.forum, self.replies, self.login)
+        self.cleanup = Cleanup(self)
         self.started = time.monotonic()
         self.catalog = Catalog(db, api, self.replies, self.forum)
         self.restart = asyncio.Event()
@@ -253,6 +259,7 @@ class Panel:
             "/reviews": "reviews",
             "/notifications": "alerts",
             "/health": "health",
+            "/cleanup": "cleanup",
             "/restart": "restart",
             "/updates": "updates",
             "/start": "home",
@@ -340,6 +347,17 @@ class Panel:
         if self.prompt:
             expires, action = self.prompt
             self.prompt = None
+            if action[0] == "plugin_field":
+                try:
+                    if not await msg.delete():
+                        raise ValueError
+                except (TelegramAPIError, OSError, asyncio.TimeoutError, ValueError):
+                    return await self.ui.show(
+                        self.owner,
+                        "Не сохранено",
+                        "Удалите сообщение вручную и повторите ввод.",
+                        [[b("К настройкам", "plugin_settings", action[1])]],
+                    )
             if action[0] == "editor":
                 return await self.open(("lot_input", *action[1:], msg))
             if time.monotonic() > expires:
@@ -401,26 +419,7 @@ class Panel:
                 back,
             )
         name = document.file_name
-        self.db.update("plugins", name[:-3], None)
-        self.engine.plugins.pop(name[:-3], None)
-        await self.ui.show(self.owner, *self.pending_plugin(name, digest))
-
-    @staticmethod
-    def pending_plugin(name, digest):
-        return (
-            "📥  На проверке",
-            Card(
-                f"{name} пока выключен.",
-                quote="Прочитайте код в папке plugin-inbox на сервере. Плагин получит права бота.",
-                code=f"{launch_command('approve')} {name} {digest}",
-                note="Выполните команду только для доверенного файла. Затем включите его в «Плагинах».",
-            ),
-            [
-                [b("Удалить из очереди", "reject_plugin", name, digest)],
-                [b("‹ Плагины", "plugins")],
-                HOME,
-            ],
-        )
+        await self.ui.show(self.owner, *plugin_menu.pending(name, digest))
 
     async def callback(self, query: CallbackQuery):
         m = query.message
@@ -497,7 +496,11 @@ class Panel:
         try:
             view = await self.route(*action)
         except PluginError as exc:
-            view = ("Файл недоступен", str(exc), [[b("‹ Плагины", "plugins")], HOME])
+            view = (
+                "Плагин · действие отменено",
+                str(exc),
+                [[b("‹ Плагины", "plugins")], HOME],
+            )
         except ForumError as exc:
             view = (
                 "Проверьте подключение",
@@ -615,7 +618,16 @@ class Panel:
         )
         return "🦉  Мой магазин", Card(self.status, tuple(fields)), rows
 
-    def health(self):
+    async def health(self):
+        worker = getattr(self.api, "worker", self.api)
+        proc = getattr(worker, "proc", None)
+        pid = proc.pid if proc and proc.returncode is None else None
+        try:
+            counters = await asyncio.wait_for(
+                asyncio.to_thread(resources.sample, self.root, pid), 2
+            )
+        except (asyncio.TimeoutError, OSError):
+            counters = (("Ресурсы", "нет данных"),)
         db = self.db
         last = self.engine.last_event
         age = (
@@ -624,8 +636,7 @@ class Panel:
             else "Жду первое событие"
         )
         enabled = sum(
-            bool(db.get("plugins_on") and db.get("plugins", {}).get(n))
-            for n in local_plugins()
+            bool(db.get("plugins_on") and p["enabled"]) for p in installed(db).values()
         )
         rows = []
         notes = []
@@ -653,6 +664,8 @@ class Panel:
         rows.extend(
             [
                 [b("↻ Обновить", "health"), b("Журнал", "audit")],
+                [b("🧩 Ресурсы плагинов", "plugin_metrics")],
+                [b("🧹 Очистка и оптимизация", "cleanup")],
                 [b("Перезапустить бота", "restart")],
                 HOME,
             ]
@@ -665,7 +678,9 @@ class Panel:
                     ("В работе", duration(time.monotonic() - self.started)),
                     ("Последнее событие", age),
                     ("Синхронизация", self.forum.status),
-                    ("Внешние плагины", enabled),
+                    *counters,
+                    ("Плагины · включено", enabled),
+                    ("Выполняется сейчас", len(self.engine.plugins.running)),
                     ("Требуют проверки", self.journal.waiting),
                     ("Уведомлений в очереди", self.outbox.pending),
                     ("Версия", __version__),
@@ -827,8 +842,12 @@ class Panel:
                 "bot",
                 submit="Перезапустить",
             )
+        if action == "cleanup" or action.startswith("cleanup_"):
+            return await self.cleanup.view(action, *args)
+        if action == "plugin_metrics":
+            return resources.plugins_view(db, self.engine.plugins)
         if action == "health":
-            return self.health()
+            return await self.health()
         if action == "reconnect":
             if self.engine.problem:
                 self.engine.retry.set()
@@ -837,7 +856,7 @@ class Panel:
                     "Состояние можно обновить через несколько секунд.",
                     [[b("↻ Обновить", "health")], HOME],
                 )
-            return self.health()
+            return await self.health()
         if action == "upload":
             self.prompt = (time.monotonic() + 300, ("upload",))
             return (
@@ -845,7 +864,7 @@ class Panel:
                 Card(
                     "Пришлите один файл .py как документ.",
                     (("Размер", "до 128 КБ"), ("Время на отправку", "5 минут")),
-                    note="Файл останется выключенным до проверки на сервере. Не присылайте пароли или ключи.",
+                    note="Проверьте запрошенные разрешения перед установкой. Не присылайте пароли или ключи.",
                 ),
                 [[b("Отмена", "plugins")]],
             )
@@ -932,7 +951,7 @@ class Panel:
             )
         if action == "pending_plugin":
             _, _, digest = queued(args[0])
-            return self.pending_plugin(args[0], digest)
+            return plugin_menu.pending(args[0], digest)
         if action == "reject_plugin":
             return confirm(
                 "Удалить файл из очереди?",
@@ -942,11 +961,12 @@ class Panel:
                 back=("pending_plugins",),
                 submit="Удалить",
             )
+        if action == "plugin" or action.startswith("plugin_"):
+            return plugin_menu.route(db, action, *args)
         if action == "plugins":
-            names = sorted(local_plugins())
-            selected = db.get("plugins", {})
+            names = installed(db)
             running = (
-                sum(bool(selected.get(n)) for n in names) if db.get("plugins_on") else 0
+                sum(p["enabled"] for p in names.values()) if db.get("plugins_on") else 0
             )
             rows = [
                 [b("💬 Чаты в группе", "sync")],
@@ -966,8 +986,8 @@ class Panel:
                 )
             rows.extend(
                 [
-                    [b(flag(selected.get(n)) + " " + n, "switch", "plugins", n)]
-                    for n in names
+                    [b(flag(p["enabled"]) + " " + p["name"], "plugin", ident)]
+                    for ident, p in names.items()
                 ]
             )
             rows.append(HOME)
@@ -1034,9 +1054,11 @@ class Panel:
             target = "plugins" if k == "plugins_on" else "auto"
             if not db.get(k):
                 tips = {
-                    "plugins_on": "Выбранные плагины будут получать события и работать с правами бота.",
+                    "plugins_on": "Выбранные плагины получат события согласно выданным разрешениям.",
                     "reply": "Покупатель получит автоматический ответ при совпадении с командой.",
-                    "delivery": "После оплаты бот отправит товар со склада и отметит сделку отправленной.",
+                    "delivery": "Решение по каждой оплате принимает назначенный плагин. При его отключении заказы требуют проверки."
+                    if db.get("delivery_plugin")
+                    else "После оплаты бот отправит товар со склада и отметит сделку отправленной.",
                     "restore": "Выбранные лоты будут публиковаться повторно. Публикация может быть платной.",
                     "raise": "Платные поднятия будут выполняться по расписанию с учётом лимита и дневного бюджета.",
                 }
@@ -1052,21 +1074,10 @@ class Panel:
             return await self.route(target)
         if action == "switch":
             table, k = args
-            back = ("plugins",) if table == "plugins" else ("lot", k)
+            if table != "restore_items":
+                raise ValueError()
+            back = ("lot", k)
             if not db.get(table, {}).get(k):
-                if table == "plugins":
-                    return confirm(
-                        "Включить плагин?",
-                        Card(
-                            k,
-                            note="Плагин получит права бота при включении внешних плагинов.",
-                        ),
-                        "switch",
-                        table,
-                        k,
-                        back=back,
-                        submit="Включить",
-                    )
                 return confirm(
                     "Восстанавливать лот?",
                     Card(
@@ -1103,6 +1114,10 @@ class Panel:
                 back=destinations.get(table, ("lot", k)),
                 submit="Удалить",
             )
+        if action == "ask" and args[0] == "plugin_field":
+            view = plugin_menu.prompt(db, *args[1:])
+            self.prompt = (time.monotonic() + 300, args)
+            return view
         if action == "ask":
             if args[0] == "reply":
                 latest = db.latest_incoming(args[1])
@@ -1281,6 +1296,14 @@ class Panel:
     async def input(self, action, text):
         kind, *args = action
         key = args[0] if args else ""
+        if kind == "plugin_field":
+            if looks_sensitive(text) or re.search(
+                r"\b[0-9]{5,15}:[A-Za-z0-9_-]{30,}", text
+            ):
+                raise PluginError(
+                    "Нельзя передавать плагину cookies или токен Telegram."
+                )
+            return plugin_menu.change(self.db, *args, text)
         if kind == "repository":
             repo = repository(text)
             return confirm(
@@ -1420,6 +1443,10 @@ class Panel:
 
     async def apply(self, op, key, *args):
         db = self.db
+        if op in ("cleanup_run", "cleanup_set"):
+            return await self.cleanup.view(op, key, *args)
+        if op in ("plugin_install", "plugin_delete", "plugin_grant"):
+            return plugin_menu.route(db, op, key, *args)
         if op == "login":
             return await self.login.confirm(key, self.engine)
         if op == "refund":
@@ -1449,7 +1476,7 @@ class Panel:
         if op == "enable":
             db.set(key, True)
         elif op == "switch":
-            if key == "plugins" and args[0] not in local_plugins():
+            if key != "restore_items":
                 raise ValueError()
             db.update(key, args[0], True)
         elif op == "delete":
@@ -1590,7 +1617,7 @@ class Panel:
         if op in ("enable", "budget"):
             return await self.route("plugins" if key == "plugins_on" else "auto")
         if op in ("switch", "rule", "delete"):
-            if key in ("commands", "plugins"):
+            if key == "commands":
                 return await self.route(key)
             return (
                 "✓  Настройки сохранены",

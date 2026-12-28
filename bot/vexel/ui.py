@@ -59,6 +59,8 @@ def button_style(action):
                 "restart",
                 "disconnect",
                 "reject_plugin",
+                "plugin_delete",
+                "cleanup_run",
                 "delete_shortcut",
                 "refund",
                 "reconcile_delivery",
@@ -154,6 +156,7 @@ def durable(action):
     return action[0] in {
         "home",
         "health",
+        "cleanup",
         "profile",
         "inbox",
         "chats",

@@ -1,5 +1,0 @@
-fragment RegularUserItemsStats on UserItemsStats {
-  total
-  finished
-  __typename
-}

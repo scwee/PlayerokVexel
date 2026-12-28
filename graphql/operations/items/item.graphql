@@ -1,6 +1,0 @@
-query item($slug: String, $id: UUID, $hasSupportAccess: Boolean!, $showForbiddenImage: Boolean) {
-  item(slug: $slug, id: $id) {
-    ...RegularItemWithUserVipStatus
-    __typename
-  }
-}

@@ -3,6 +3,5 @@
 *.gif binary
 *.png binary
 *.ico binary
-*.graphql text eol=lf
 *.sh text eol=lf
 *.ps1 text eol=lf

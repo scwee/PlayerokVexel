@@ -61,6 +61,7 @@ class Store:
         self.set("binding", [owner, account])
         # Additive, idempotent migration, after checking ownership of older databases.
         self.db.executescript("""
+        CREATE TABLE IF NOT EXISTS action_keys(k TEXT PRIMARY KEY) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS notifications(
             id INTEGER PRIMARY KEY, recipient INTEGER NOT NULL, topic TEXT NOT NULL,
             action TEXT, attempt INTEGER NOT NULL DEFAULT 0, due REAL NOT NULL DEFAULT 0
@@ -248,8 +249,9 @@ class Store:
                 return False
             return (
                 self.db.execute(
-                    "INSERT OR IGNORE INTO actions VALUES(?,?,?,'pending',?,?)",
-                    (key, kind, item, cost, int(time.time())),
+                    "INSERT OR IGNORE INTO actions SELECT ?,?,?,'pending',?,? "
+                    "WHERE NOT EXISTS (SELECT 1 FROM action_keys WHERE k=?)",
+                    (key, kind, item, cost, int(time.time()), key),
                 ).rowcount
                 == 1
             )

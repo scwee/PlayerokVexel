@@ -1,6 +1,0 @@
-query gameCategoryObtainingTypes($pagination: Pagination, $filter: GameCategoryObtainingTypeFilter!) {
-  gameCategoryObtainingTypes(pagination: $pagination, filter: $filter) {
-    ...GameCategoryObtainingTypeList
-    __typename
-  }
-}

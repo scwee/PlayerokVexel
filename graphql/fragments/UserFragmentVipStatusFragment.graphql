@@ -1,4 +1,0 @@
-fragment UserFragmentVipStatusFragment on UserFragment {
-  isVip
-  __typename
-}

@@ -85,5 +85,32 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
       - run: docker compose config --quiet
-      - run: docker compose build vexel
+      - run: docker compose build vexel plugin-runner
+      - name: Test Docker and Compose sandbox with synthetic events
+        run: |
+          docker compose up -d --wait plugin-runner
+          docker compose run --rm --entrypoint python vexel -c 'import asyncio; from vexel.sandbox import run; assert asyncio.run(run("def on_event(event, settings): return \"hold\"", {}, {}))[0] == "hold"'
+          cd bot
+          python3 -m pip install -r requirements.txt
+          VEXEL_TEST_ISOLATION=1 VEXEL_SANDBOX=docker python3 -m unittest discover -s tests -p test_plugins.py
+      - if: always()
+        run: docker compose down
+
+  bubblewrap:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y bubblewrap libseccomp2
+      - run: python3 -m pip install -r bot/requirements.txt
+      - run: VEXEL_TEST_ISOLATION=1 VEXEL_SANDBOX=bubblewrap python3 -m unittest discover -s tests -p test_plugins.py
+        working-directory: bot

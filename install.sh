@@ -39,7 +39,7 @@ case "${1:-}" in
     preview
     export VEXEL_BANNER_SHOWN=1
     echo "[1/3] Docker Compose · сборка"
-    docker compose build vexel
+    docker compose build vexel plugin-runner
     echo "[2/3] Настройка и проверка доступа"
     docker compose run --rm -e VEXEL_BANNER_SHOWN=1 vexel check
     echo "[3/3] Запуск службы"

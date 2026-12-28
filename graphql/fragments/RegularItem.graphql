@@ -1,5 +1,0 @@
-fragment RegularItem on Item {
-  ...RegularMyItem
-  ...RegularForeignItem
-  __typename
-}

@@ -40,9 +40,8 @@ class Payment(unittest.IsolatedAsyncioTestCase):
         sink = AsyncMock(side_effect=notify)
         forum = SimpleNamespace(enabled=True, order_event=AsyncMock())
         engine = Engine(db, SimpleNamespace(call=call, account="seller"), sink, forum)
-        plugin = SimpleNamespace(on_event=AsyncMock())
-        engine.plugins["demo"] = plugin
-        with patch("vexel.automation.local_plugins", return_value={"demo": None}):
+        plugin = AsyncMock()
+        with patch.object(engine.plugins, "dispatch", plugin):
             await engine.handle_frame(
                 {"event": {"DealPaid": PAID}, "key": "paid:order"}
             )
@@ -51,5 +50,5 @@ class Payment(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sink.await_args.args[-1], ("deal", "order"))
         self.assertIn("связ", repr(sink.await_args).lower())
         self.assertEqual(db.pending_count(), 1)
-        plugin.on_event.assert_awaited_once()
+        plugin.assert_awaited_once_with("DealPaid", PAID, None)
         forum.order_event.assert_awaited_once()

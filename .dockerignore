@@ -4,8 +4,7 @@
 !build.rs
 !src/
 !src/**/*.rs
-!graphql/
-!graphql/**
+!src/operations.json
 !bot/
 !bot/requirements.txt
 !bot/bridge/

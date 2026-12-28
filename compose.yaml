@@ -3,12 +3,38 @@ services:
     build: .
     restart: unless-stopped
     init: true
+    depends_on:
+      plugin-runner:
+        condition: service_healthy
     environment:
       VEXEL_REPO: "${VEXEL_REPO:-}"
+      VEXEL_SANDBOX: compose
     volumes:
       - vexel-data:/data
+      - plugin-ipc:/ipc:ro
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
+  plugin-runner:
+    image: vexel-python-sandbox:1
+    build: ./bot/sandbox
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    user: "65534:65534"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 192m
+    pids_limit: 12
+    cpus: 1
+    volumes:
+      - plugin-ipc:/ipc
+    healthcheck:
+      test: ["CMD", "test", "-S", "/ipc/run/runner.sock"]
+      interval: 5s
+      timeout: 2s
+      retries: 5
 volumes:
   vexel-data:
+  plugin-ipc:
