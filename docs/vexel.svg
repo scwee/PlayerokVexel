@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1240 336" width="1240" height="336" role="img" aria-labelledby="name description">
+  <title id="name">Playerok Vexel</title>
+  <desc id="description">Панель продавца в Telegram и библиотека для Rust. Справа голубая сова с расправленными крыльями.</desc>
+  <defs>
+    <linearGradient id="sky" x2="1" y2="0.35">
+      <stop stop-color="#081423"/>
+      <stop offset="1" stop-color="#10263e"/>
+    </linearGradient>
+    <radialGradient id="halo">
+      <stop stop-color="#226c8b" stop-opacity=".63"/>
+      <stop offset="1" stop-color="#0b293f" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="feather" x1="0" x2="1" y2=".6">
+      <stop stop-color="#a8f3fb"/>
+      <stop offset=".58" stop-color="#60d9f9"/>
+      <stop offset="1" stop-color="#379ae7"/>
+    </linearGradient>
+    <linearGradient id="face" x2="0.2" y2="1">
+      <stop stop-color="#e6fcff"/>
+      <stop offset="1" stop-color="#7bdaee"/>
+    </linearGradient>
+    <pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="7" cy="7" r="1.25" fill="#6ba6c5" opacity=".17"/>
+    </pattern>
+    <clipPath id="frame"><rect width="1240" height="336" rx="24"/></clipPath>
+    <path id="star" d="M0 -9 2 -2 9 0 2 2 0 9 -2 2 -9 0 -2 -2Z"/>
+    <g id="wing">
+      <path d="M-70 -52 -242 -82 -193 -27 -155 -10 -163 1 -117 32 -122 40 -46 78Z" fill="#14659f"/>
+      <path d="M-75 -48 -249 -84 Q-232 -52 -189 -42 L-73 -14Z" fill="url(#feather)"/>
+      <path d="M-75 -8 -210 -40 Q-192 -10 -147 2 L-66 26Z" fill="#60c5f8"/>
+      <path d="M-61 34 -164 2 Q-145 34 -64 55Z" fill="#379de5"/>
+      <path d="M-55 61 -118 42 Q-105 68 -41 84Z" fill="#2479bd"/>
+      <path d="M-214 -68 -95 -43 M-177 -24 -102 -4" fill="none" stroke="#dcfdff" opacity=".52" stroke-width="2.5" stroke-linecap="round"/>
+    </g>
+    <g id="mask">
+      <path d="M0 -29 -80 -91 -71 -38 Q-95 34 -13 45 L0 60Z" fill="url(#face)"/>
+      <path d="M-80 -91 -26 -56 0 -28 0 2 -71 -38Z" fill="#5bc4ef"/>
+      <path d="M-66 -46 Q-18 -43 -3 -12 Q2 14 -21 27 Q-48 38 -63 15 Q-77 -5 -66 -46Z" fill="#0c2941"/>
+      <circle cx="-37" cy="-3" r="21" fill="#ffcc72"/>
+      <circle cx="-37" cy="-3" r="13" fill="#0a1c30"/>
+      <circle cx="-32" cy="-9" r="4.3" fill="#fff9df"/>
+      <path d="M-70 -63 -10 -26 0 -9 Q-29 -31 -61 -31Z" fill="#ebfdff"/>
+    </g>
+  </defs>
+  <g clip-path="url(#frame)">
+    <path fill="url(#sky)" d="M0 0H1240V336H0Z"/>
+    <path fill="url(#grid)" d="M630 0H1240V336H630Z"/>
+    <ellipse cx="942" cy="168" rx="337" ry="254" fill="url(#halo)"/>
+    <g transform="translate(942 166)">
+      <g fill="none" stroke="#85d5f3">
+        <circle r="121" opacity=".28"/>
+        <circle r="141" opacity=".42" stroke-dasharray="2 9"/>
+        <circle r="186" opacity=".13"/>
+      </g>
+      <g fill="#a2e8fb">
+        <use xlink:href="#star" x="-161" y="-104"/>
+        <use xlink:href="#star" x="198" y="46"/>
+        <use xlink:href="#star" x="-197" y="76" opacity=".65"/>
+        <circle cx="151" cy="-108" r="3.5"/>
+        <circle cx="132" cy="113" r="2.5"/>
+        <circle cx="-104" cy="111" r="2"/>
+      </g>
+      <use xlink:href="#wing"/>
+      <use xlink:href="#wing" transform="scale(-1 1)"/>
+      <path d="M-65 -43 0 -69 65 -43 81 -11 Q80 56 0 114 Q-80 56 -81 -11Z" fill="#0c233b"/>
+      <path d="M-58 41 0 72 58 41 0 106Z" fill="url(#feather)"/>
+      <path d="M-35 50 0 67 35 50 0 84Z" fill="#164b79"/>
+      <use xlink:href="#mask"/>
+      <use xlink:href="#mask" transform="scale(-1 1)"/>
+      <path d="M-13 25 0 15 13 25 0 47Z" fill="#ffcb70"/>
+      <path d="M0 15 13 25 0 47Z" fill="#ee994b"/>
+    </g>
+    <g font-family="Arial, Helvetica, sans-serif">
+      <rect x="69" y="72" width="37" height="4" rx="2" fill="#54e2c5"/>
+      <text x="122" y="81" font-size="18" font-weight="700" fill="#89d6de" letter-spacing="3.2">TELEGRAM BOT  /  RUST SDK</text>
+      <text x="65" y="184" font-size="85" font-weight="700" fill="#f3f8ff" letter-spacing="-3.6">Playerok<tspan fill="#74d9ff" dx="16">Vexel</tspan></text>
+      <text x="70" y="245" font-size="29" fill="#bfd3e6">Управление магазином в Telegram</text>
+    </g>
+  </g>
+</svg>

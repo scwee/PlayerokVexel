@@ -23,6 +23,11 @@ OFFSETS = sorted(
 CACHE_SECONDS = 60
 
 
+def seller_offset(db):
+    value = db.get("profile_utc_offset", 180)
+    return value if type(value) is int and value in OFFSETS else 180
+
+
 def offset_name(minutes):
     hours, remainder = divmod(abs(minutes), 60)
     return f"UTC{'+' if minutes >= 0 else '−'}{hours}" + (
@@ -295,8 +300,7 @@ class SellerProfile:
 
     @property
     def offset(self):
-        value = self.db.get("profile_utc_offset", 180)
-        return value if type(value) is int and value in OFFSETS else 180
+        return seller_offset(self.db)
 
     def settings(self, minutes=None):
         if minutes is not None:

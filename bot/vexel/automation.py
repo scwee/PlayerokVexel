@@ -1,16 +1,20 @@
 import asyncio
 import importlib.util
+import logging
 import time
 from pathlib import Path
 
 from . import media
 from .bridge import Failure
 from .config import STATE
-from .labels import stars, state
+from .diagnostics import log
+from .labels import stars, state, when
+from .profile import offset_name, seller_offset
 from .store import cents, rub
 from .ui import Card
 
 BACKOFF = (5, 15, 30, 60, 120, 300)
+RAISE_BACKOFF = (120, 240, 480, 960, 1800)
 MANUAL = {
     "auth": "Сессия Playerok истекла. Откройте /cookies в личном чате и нажмите «Изменить куки».",
     "binding": "Аккаунт изменился. Верните прежнюю сессию или укажите отдельную папку данных.",
@@ -39,6 +43,14 @@ def sale(deal, account):
         and (item.get("user") or {}).get("id") == account
         and bool(item.get("id") and (deal.get("chat") or {}).get("id"))
     )
+
+
+def delivery_target(deal):
+    return {
+        "item": deal["item"]["id"],
+        "chat": deal["chat"]["id"],
+        "buyer": (deal.get("user") or {}).get("id"),
+    }
 
 
 def local_plugins():
@@ -94,6 +106,7 @@ class Engine:
         flag = "outage:" + key
         if self.db.get(flag):
             self.db.set(flag, False)
+            log("recovered")
             await self.notify("error", "✅  Работа восстановлена", text, action)
 
     async def once(self, key, kind, item, op, params, cost=0, budget=None):
@@ -105,27 +118,27 @@ class Engine:
             await self.api.call(op, **params)
         return True
 
-    async def deliver(self, deal_id):
-        if (
-            not self.db.get("delivery")
-            or self.db.action("delivery:" + deal_id)
-            or self.db.action("refund:" + deal_id)
-        ):
-            return
+    async def deliver(self, deal_id, expected=None):
+        if not self.db.get("delivery") or self.db.refund_blocked(deal_id):
+            return False
         deal = await self.api.call("deal", key=deal_id)
         if not deal or deal.get("id") != deal_id or not sale(deal, self.api.account):
-            return
+            return False
+        target = delivery_target(deal)
+        if expected is not None and target != expected:
+            return False
+        self.db.remember_deal(deal)
         item = deal["item"]
         code = item["id"]
         rule = self.db.get("products", {}).get(code)
         if not rule or not self.db.get("delivery"):
-            return
+            return False
         content = self.db.reserve(code, deal_id)
         if content is None:
             await self.notify(
                 "stock", "Склад пуст", item.get("name") or code, ("lot", code)
             )
-            return
+            return False
         key = "delivery:" + deal_id
         text = template(
             rule,
@@ -137,7 +150,7 @@ class Engine:
         with self.db.performing(key):
             if len(text) > 4000:
                 raise Failure("length")
-            await self.api.call("deliver", key=deal_id, item=code, text=text)
+            await self.api.call("deliver", key=deal_id, text=text, **target)
             self.db.finish(key, "sent")
             # The Rust bridge re-reads the deal and checks seller, status and disputes.
             await self.api.call("sent", key=deal_id)
@@ -154,6 +167,7 @@ class Engine:
                 "Автовосстановление приостановлено до пополнения.",
                 ("lot", code),
             )
+        return True
 
     async def restore(self, deal):
         if (
@@ -171,6 +185,7 @@ class Engine:
         if item in self.db.get("products", {}) and not self.db.count(item):
             return
         current = await self.api.call("item", key=item)
+        self.db.remember("lot", item, lot=current.get("name"))
         if current.get("status") not in ("SOLD", "EXPIRED"):
             return
         if not self.db.get("restore") or not self.db.get("restore_items", {}).get(item):
@@ -185,6 +200,10 @@ class Engine:
     async def raise_lots(self):
         if not self.db.get("raise") or not self.ready:
             return
+        cooldown = self.db.get("raise_backoff") or {}
+        if time.time() < cooldown.get("until", 0):
+            return
+        checked = False
         for item, rule in self.db.get("priorities", {}).items():
             if self.draining or not self.ready or not self.db.get("raise"):
                 break
@@ -193,6 +212,8 @@ class Engine:
                 continue
             try:
                 current = await self.api.call("item", key=item)
+                self.db.remember("lot", item, lot=current.get("name"))
+                checked = True
                 if current.get("status") != "APPROVED" or not self.ready:
                     continue
                 prices = await self.api.call("priorities", key=item)
@@ -233,13 +254,50 @@ class Engine:
                         f"{current.get('name') or item} · {rub(cost)}",
                         ("lot", item),
                     )
-            except Exception:  # noqa: BLE001 - isolate each scheduled lot and record uncertain results
+            except Exception as exc:  # noqa: BLE001 - isolate per-lot failures
+                reason = (
+                    str(exc)
+                    if isinstance(exc, Failure)
+                    else "network"
+                    if isinstance(exc, (OSError, asyncio.TimeoutError))
+                    else "invalid"
+                )
+                if reason in (
+                    "network",
+                    "bridge",
+                    "offline",
+                    "limit",
+                    "auth",
+                    "unknown",
+                ):
+                    step = min(cooldown.get("attempt", 0), len(RAISE_BACKOFF) - 1)
+                    delay = RAISE_BACKOFF[step]
+                    self.db.set(
+                        "raise_backoff",
+                        {"attempt": step + 1, "until": int(time.time()) + delay},
+                    )
+                    log("raise_paused", level=logging.WARNING, reason=reason)
+                    await self.warn(
+                        "raise_network",
+                        "⏸  Поднятия на паузе",
+                        f"Следующая проверка через {delay // 60} мин. Запросы с неизвестным результатом не повторяются. Проверьте /audit.",
+                        ("audit",),
+                    )
+                    return
                 await self.warn(
                     "raise:" + item,
                     "Поднятие не подтверждено",
                     "Проверьте журнал и состояние лота.",
                     ("lot", item),
                 )
+
+        if cooldown and checked:
+            self.db.set("raise_backoff", None)
+            await self.recover(
+                "raise_network",
+                "Проверка расписания поднятий возобновлена.",
+                ("items",),
+            )
 
     async def message(self, body):
         msg = body["message"]
@@ -265,13 +323,22 @@ class Engine:
             mirrored = await self.forum.mirror(chat, name, msg, expected_group=group)
         hide_copy = mirrored and not self.db.get("forum_copy")
         if not hide_copy or self.db.get("chats"):
+            files = media.attachments(msg)
+            offset = seller_offset(self.db)
+            stamp = when(msg.get("createdAt"), offset)
             await self.notify(
                 "messages",
                 "💬  " + name,
-                Card(quote=text or "Вложение"),
+                Card(
+                    lead=media.summary(files),
+                    fields=(("Время", f"{stamp} {offset_name(offset)}"),)
+                    if stamp
+                    else (),
+                    quote=text or ("" if files else "Событие чата"),
+                ),
                 ("chat", chat, msg["id"]),
                 skip_owner=hide_copy,
-                attachments=media.links(msg),
+                attachments=[url for _, url in files],
             )
         if not self.db.get("reply") or not text:
             return
@@ -291,14 +358,51 @@ class Engine:
             {"key": chat, "text": template(rule, username=name)},
         )
 
+    async def delivery_error(self, deal, error):
+        log(
+            "delivery_failed",
+            level=logging.ERROR,
+            reason=str(error) if isinstance(error, Failure) else "unknown",
+        )
+        record = self.db.action("delivery:" + deal)
+        sent = record and record["state"] in ("sent", "done")
+        reason = {
+            "network": "Прервалась связь с Playerok.",
+            "bridge": "Нет связи с модулем Playerok.",
+            "length": "Текст выдачи длиннее 4000 символов.",
+            "auth": MANUAL["auth"],
+            "denied": "Проверьте статус сделки и наличие спора.",
+            "limit": "Площадка ограничила частоту запросов.",
+            "unknown": "Площадка не подтвердила результат.",
+        }.get(
+            str(error) if isinstance(error, Failure) else "",
+            "Не удалось завершить автовыдачу.",
+        )
+        await self.notify(
+            "error",
+            "Товар отправлен · проверьте статус"
+            if sent
+            else "⚠️  Выдача не подтверждена",
+            Card(
+                reason,
+                code=deal,
+                note="Проверьте переписку и /audit. Автоматического повтора не будет.",
+            ),
+            ("deal", deal),
+        )
+
     async def event(self, raw):
+        """Return True when the owner must reconcile a failed delivery."""
+        defer = False
         self.last_event = time.monotonic()
         kind, body = (raw, {}) if isinstance(raw, str) else next(iter(raw.items()))
         if kind == "Ready":
             self.ready = True
+            log("ready")
             if self.login:
                 await self.login.monitor(self)
         elif kind == "Synchronized":
+            await self.recover("auth", "Вход в Playerok восстановлен.", ("cookies",))
             await self.recover("sync", "Синхронизация с Playerok возобновлена.")
             if body.get("reviews_available"):
                 self.db.set("reviews_error", None)
@@ -321,14 +425,7 @@ class Engine:
         elif kind == "Message":
             await self.message(body)
         elif kind.startswith("Deal"):
-            try:
-                if kind == "DealPaid":
-                    await self.deliver(body["id"])
-                if kind in ("DealStatusChanged", "DealUpdated", "DealCreated"):
-                    await self.restore(body)
-            finally:
-                if self.forum and self.forum.enabled:
-                    await self.forum.order_event(body, paid=kind == "DealPaid")
+            self.db.remember_deal(body)
             if kind in ("DealPaid", "DealProblem", "DealStatusChanged", "DealCreated"):
                 title = {
                     "DealPaid": "💳  Заказ оплачен",
@@ -346,7 +443,20 @@ class Engine:
                         ),
                         ("deal", body["id"]),
                     )
+            try:
+                if kind == "DealPaid":
+                    try:
+                        await self.deliver(body["id"])
+                    except Exception as exc:  # noqa: BLE001 - keep the payment and plugin path alive
+                        defer = True
+                        await self.delivery_error(body["id"], exc)
+                elif kind in ("DealStatusChanged", "DealUpdated", "DealCreated"):
+                    await self.restore(body)
+            finally:
+                if self.forum and self.forum.enabled:
+                    await self.forum.order_event(body, paid=kind == "DealPaid")
         elif kind in ("ItemCreated", "ItemUpdated"):
+            self.db.remember("lot", body["id"], lot=body.get("name"))
             await self.notify(
                 "lots",
                 "Изменение лота",
@@ -393,6 +503,8 @@ class Engine:
                         "plugin:" + name, "Плагин не ответил", name, ("plugins",)
                     )
 
+        return defer
+
     async def handle_frame(self, frame):
         if "warning" in frame:
             reason = {
@@ -414,8 +526,9 @@ class Engine:
             )
             return
         try:
-            await self.event(frame["event"])
+            defer = await self.event(frame["event"])
         except Exception:  # noqa: BLE001 - defer unhandled events instead of acknowledging them
+            log("event_deferred", level=logging.ERROR)
             if frame["key"]:
                 await self.api.call("defer", key=frame["key"])
             await self.warn(
@@ -426,7 +539,7 @@ class Engine:
             )
         else:
             if frame["key"]:
-                await self.api.call("ack", key=frame["key"])
+                await self.api.call("defer" if defer else "ack", key=frame["key"])
 
     async def watch(self):
         await self.api.call("listen")
@@ -464,6 +577,7 @@ class Engine:
                 reason = str(exc) if isinstance(exc, Failure) else "bridge"
                 if isinstance(exc, FileNotFoundError):
                     reason = "missing"
+                log("offline", level=logging.WARNING, reason=reason)
                 self.problem = MANUAL.get(
                     reason, "Потеряна связь с площадкой. Пробую подключиться заново."
                 )
@@ -477,7 +591,7 @@ class Engine:
                 attempt += 1
                 self.retry.clear()
                 await self.warn(
-                    "sync",
+                    "auth" if reason == "auth" else "sync",
                     "⏸  Магазин не на связи",
                     self.problem,
                     ("cookies",) if reason == "auth" else ("health",),

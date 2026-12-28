@@ -61,6 +61,7 @@ def button_style(action):
                 "reject_plugin",
                 "delete_shortcut",
                 "refund",
+                "reconcile_delivery",
             )
             else "success"
         )
@@ -139,19 +140,61 @@ def render(title, text):
     return {"html": "".join(rich), "skip_entity_detection": True}, "\n\n".join(html)
 
 
+def durable(action):
+    # Positive list only. No forms with user text, media URLs or confirmation arguments.
+    if (
+        not action
+        or len(action) > 4
+        or not all(
+            v is None or type(v) in (bool, int) or isinstance(v, str) and len(v) <= 128
+            for v in action
+        )
+    ):
+        return False
+    return action[0] in {
+        "home",
+        "health",
+        "profile",
+        "inbox",
+        "chats",
+        "items",
+        "lot",
+        "chat",
+        "deal",
+        "deals",
+        "reviews",
+        "inventory",
+        "audit",
+        "history",
+        "operation",
+        "check",
+        "cookies",
+        "plugins",
+        "auto",
+        "alerts",
+        "pins",
+        "quick",
+        "sync",
+        "help",
+        "updates",
+        "messages",
+    } or action[:2] == ("ask", "reply")
+
+
 class UI:
-    def __init__(self, bot):
+    def __init__(self, bot, db=None, owner=None):
+        self.db = db
+        self.owner = owner
         self.bot = bot
         self.actions = {}
         self.fallback = {}
         self.by_message = {}
 
-    def keyboard(self, rows):
+    def keyboard(self, rows, *, notification=False):
         if not rows:
             return None
         now = time.monotonic()
-        # Insertion order also gives the expiry order. Drop old message text
-        # and drafts even if the owner never presses the corresponding button.
+        # Bound in-memory actions. lookup also enforces each individual deadline.
         while self.actions:
             oldest = next(iter(self.actions))
             if self.actions[oldest][0] > now and len(self.actions) <= 1800:
@@ -164,8 +207,13 @@ class UI:
                 if action and action[0] == "url":
                     buttons.append(InlineKeyboardButton(text=title, url=action[1]))
                     continue
-                key = secrets.token_urlsafe(10)
-                self.actions[key] = (now + 900, action)
+                # The prefix is part of the stored random key. lookup still checks
+                # the complete key and source before opening a fresh message.
+                key = ("n." if notification else "") + secrets.token_urlsafe(10)
+                self.actions[key] = (
+                    now + (300 if action[0] == "apply" else 900),
+                    action,
+                )
                 style = button_style(action)
                 options = {"style": style} if style else {}
                 buttons.append(
@@ -176,15 +224,19 @@ class UI:
         return InlineKeyboardMarkup(inline_keyboard=result) if result else None
 
     def lookup(self, key, *, source=None):
-        if source is not None and key not in self.by_message.get(source, ()):
-            return None
+        valid_source = source is None or key in self.by_message.get(source, ())
         expiry, action = self.actions.get(key, (0, None))
-        if expiry < time.monotonic():
+        if valid_source and action and expiry > time.monotonic():
+            if action[0] == "apply":
+                self.actions.pop(key, None)
+            return action
+        if expiry <= time.monotonic():
             self.actions.pop(key, None)
-            return None
-        if action and action[0] == "apply":
-            self.actions.pop(key, None)
-        return action
+        if source and self.db and source[0] == self.owner:
+            saved = self.db.navigation(self.bot.id, *source).get(key)
+            if saved and durable(tuple(saved)):
+                return tuple(saved)
+        return None
 
     def invalidate(self, chat, mid):
         for key in self.by_message.pop((chat, mid), ()):
@@ -197,12 +249,12 @@ class UI:
             if action and action[0] == "apply":
                 self.actions.pop(key, None)
 
-    async def show(self, chat, title, text, rows=None, mid=None):
+    async def show(self, chat, title, text, rows=None, mid=None, *, notification=False):
         if rows and any(
             action and action[0] == "apply" for row in rows for _, action in row
         ):
             self.cancel_confirmations()
-        keys = self.keyboard(rows)
+        keys = self.keyboard(rows, notification=notification)
         callbacks = (
             tuple(
                 key.callback_data
@@ -222,6 +274,8 @@ class UI:
             raise
         if mid:
             self.invalidate(chat, mid)
+            if self.db and chat == self.owner:
+                self.db.set_navigation(self.bot.id, chat, mid, {})
         message_id = getattr(result, "message_id", None)
         if not isinstance(message_id, int):
             message_id = mid
@@ -229,6 +283,14 @@ class UI:
             if len(self.by_message) >= 500:
                 self.invalidate(*next(iter(self.by_message)))
             self.by_message[(chat, message_id)] = callbacks
+            if self.db and chat == self.owner:
+                saved = {
+                    key: self.actions[key][1]
+                    for key in callbacks
+                    if key in self.actions and durable(self.actions[key][1])
+                }
+                if saved:
+                    self.db.set_navigation(self.bot.id, chat, message_id, saved)
         return result
 
     async def _send(self, chat, mid, keys, rich, html):

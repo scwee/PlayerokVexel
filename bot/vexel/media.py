@@ -12,6 +12,7 @@ from aiogram.types import BufferedInputFile
 from .login import looks_sensitive
 
 LIMIT = 5 * 1024 * 1024
+STOCK_LIMIT = 1024 * 1024
 FORMATS = {
     "image/jpeg": "photo.jpg",
     "image/png": "photo.png",
@@ -30,10 +31,29 @@ ERRORS = (
 
 
 class Buffer(io.BytesIO):
+    def __init__(self, limit=LIMIT):
+        super().__init__()
+        self.limit = limit
+
     def write(self, data):
-        if self.tell() + len(data) > LIMIT:
+        if self.tell() + len(data) > self.limit:
             raise ValueError("size")
         return super().write(data)
+
+
+async def stock_text(bot, document):
+    if not (document.file_name or "").casefold().endswith(".txt"):
+        raise ValueError("type")
+    if document.file_size is not None and not 0 < document.file_size <= STOCK_LIMIT:
+        raise ValueError("size")
+    with Buffer(STOCK_LIMIT) as buf:
+        await asyncio.wait_for(
+            bot.download(document.file_id, destination=buf), timeout=20
+        )
+        text = buf.getvalue().decode("utf-8-sig")
+    if not text.strip() or "\0" in text or looks_sensitive(text):
+        raise ValueError("content")
+    return text
 
 
 def source(msg, image=False):
@@ -78,6 +98,45 @@ def links(message):
     urls = [f.get("url") for f in files if isinstance(f, dict)]
     urls.extend(message.get("imageLinks") or [])
     return list(dict.fromkeys(u for u in urls if isinstance(u, str) and u))[:10]
+
+
+def attachments(message):
+    """Public format labels only. Download still validates the host and actual bytes."""
+    doc = message.get("file") or {}
+    items = []
+    for url in links(message):
+        if url != doc.get("url"):
+            kind = "Фото"
+        else:
+            mime = (doc.get("mime") or "").casefold()
+            name = (
+                doc.get("filename") or url.partition("?")[0].partition("#")[0]
+            ).casefold()
+            if mime.startswith("image/") or name.endswith(
+                (".png", ".jpg", ".jpeg", ".webp")
+            ):
+                kind = "Фото"
+            elif mime == "application/pdf" or name.endswith(".pdf"):
+                kind = "PDF"
+            elif mime == "text/plain" or name.endswith(".txt"):
+                kind = "Текстовый файл"
+            else:
+                kind = "Файл"
+        items.append((kind, url))
+    return items
+
+
+def summary(files):
+    labels = [kind for kind, _ in files]
+    return (
+        "📎 "
+        + " · ".join(
+            kind if labels.count(kind) == 1 else f"{kind} × {labels.count(kind)}"
+            for kind in dict.fromkeys(labels)
+        )
+        if labels
+        else ""
+    )
 
 
 async def download(url):

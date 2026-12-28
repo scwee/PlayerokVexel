@@ -23,6 +23,7 @@ class Replies:
         if len(self.names) >= 200 and chat not in self.names:
             self.names.pop(next(iter(self.names)))
         self.names[chat] = clip(" ".join(name.split()), 40)
+        self.db.remember("chat", chat, buyer=self.names[chat])
 
     def recipient(self, chat):
         queued = self.db.waiting(chat)
@@ -30,6 +31,7 @@ class Replies:
             self.names.get(chat)
             or (queued and queued["name"])
             or self.db.get("pins", {}).get(chat)
+            or dict(self.db.names("chat", chat)).get("Покупатель")
             or "Чат " + clip(chat, 36)
         )
 
@@ -184,23 +186,9 @@ class Replies:
             body = body.strip()
             original = None
             if name in self.db.get("shortcuts", {}):
-                return (
-                    "Название занято",
-                    "Используйте другое название или измените сохранённый ответ.",
-                    [
-                        [b("Другое название", "ask", "shortcut", chat, *snapshot)],
-                        [b("‹ Быстрые ответы", "quick", chat, *snapshot)],
-                    ],
-                )
+                raise ValueError("duplicate")
         if not 1 <= len(name) <= 36 or not 1 <= len(body) <= 1600:
-            return (
-                "Проверьте заготовку",
-                "В первой строке укажите название до 36 символов, ниже — ответ до 1600 символов.",
-                [
-                    [b("Попробовать снова", "ask", *action)],
-                    [b("‹ Быстрые ответы", "quick", chat, *snapshot)],
-                ],
-            )
+            raise ValueError("length")
         return confirm(
             "Сохранить ответ?",
             Card(name, quote=body, note="Покупатель пока ничего не получит."),

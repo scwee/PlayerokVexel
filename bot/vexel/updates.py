@@ -131,6 +131,7 @@ class Updates:
                 "🔄  Доступно обновление",
                 f"Установлено · {__version__}\nНовая версия · {tag}\nИсточник · {repo}\nУстановка вручную.",
                 [[self.link(repo, tag)], [button("Обновления", "updates")]],
+                notification=True,
             )
             self.db.set(key, tag)
 

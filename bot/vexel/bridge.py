@@ -1,8 +1,10 @@
 import asyncio
 import json
+import logging
 
 from .config import BINARY, STATE, private_write
 from .credentials import LoginError, bridge_env, merge_update, saved_session
+from .diagnostics import log
 
 
 class Failure(Exception):
@@ -37,6 +39,7 @@ class Bridge:
             str(BINARY),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
             limit=8 * 1024 * 1024,
             env=env,
         )
@@ -65,6 +68,7 @@ class Bridge:
         if replacement != self.snapshot:
             private_write(self.session, replacement)
             self.snapshot = replacement
+            log("session_saved")
 
     async def _read(self):
         try:
@@ -132,9 +136,11 @@ class Bridge:
             await self.proc.stdin.drain()
             data = await asyncio.wait_for(future, 110)
             if "error" in data:
+                log("rpc_failure", level=logging.WARNING, reason=data["error"])
                 raise Failure(data["error"])
             return data["result"]
         except (asyncio.TimeoutError, ConnectionError) as exc:
+            log("rpc_failure", level=logging.ERROR, reason="unknown")
             raise Failure("unknown") from exc
         finally:
             self.pending.pop(key, None)

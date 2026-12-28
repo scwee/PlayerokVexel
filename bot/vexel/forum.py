@@ -284,6 +284,7 @@ class Forum:
                         note="Панель работает. Новые сообщения пока доступны в «Чатах».",
                     ),
                     [[b("Проверить доступ", "sync_check"), b("Чаты", "chats")]],
+                    notification=True,
                 )
             except (TelegramAPIError, OSError, asyncio.TimeoutError):
                 self.db.set("notify_fail", int(time.time()))
@@ -344,6 +345,7 @@ class Forum:
                         "✅  Темы снова доступны",
                         "Доступ к группе восстановлен.",
                         [[b("К темам", "sync")]],
+                        notification=True,
                     )
                 except (TelegramAPIError, OSError, asyncio.TimeoutError):
                     self.db.set("notify_fail", int(time.time()))
@@ -427,6 +429,9 @@ class Forum:
                     return
         if refresh or not (data.get("chat") or {}).get("id"):
             self.orders.queue_lookup(group, deal, paid)
+            if not refresh:
+                self.recover.set()
+                return
             try:
                 data = await self.api.call("deal", key=deal)
             except (Failure, OSError, asyncio.TimeoutError):
@@ -460,7 +465,10 @@ class Forum:
             )
             self.orders.finish_lookup(group, deal)
             if changed:
-                await self._sync(group, order.chat, order.name)
+                if refresh:
+                    await self._sync(group, order.chat, order.name)
+                else:
+                    self.recover.set()
 
     async def _style_topic(self, group, slot, name, emoji, thread=None):
         if self.icons is None:

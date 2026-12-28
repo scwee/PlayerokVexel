@@ -1,6 +1,6 @@
 """Short, consistent storefront text shared by menus and notifications."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 STATES = {
@@ -61,13 +61,14 @@ def person(user):
     return (user or {}).get("username") or "Система"
 
 
-def when(text):
+def when(text, offset=0):
     if not text:
         return ""
     try:
         moment = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
-        if moment.tzinfo is not None:
-            moment = moment.astimezone(timezone.utc)
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=timezone.utc)
+        moment = moment.astimezone(timezone(timedelta(minutes=offset)))
         return moment.strftime("%d.%m · %H:%M")
     except (ValueError, OverflowError):
         return ""

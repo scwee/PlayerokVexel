@@ -1,4 +1,5 @@
 import asyncio
+import errno
 import logging
 import os
 import sys
@@ -16,22 +17,52 @@ from .config import (
     wizard,
 )
 from .credentials import LoginError, active_account, seller_dir
+from .diagnostics import configure, log, safe_reason
 from .plugins import PluginError, approve
 from .store import BindingError, Store
+
+
+class AlreadyRunning(BlockingIOError):
+    """Only contention on the instance lock means another process is running."""
+
+
+class NetworkUnavailable(SetupError):
+    """A temporary connection failure can be retried by the supervisor."""
+
+
+def configuration_error(message):
+    if os.getenv("VEXEL_SERVICE") == "1":
+        print(message, file=sys.stderr)
+        sys.exit(78)
+    sys.exit(message)
 
 
 def lock():
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     file = (STATE / "instance.lock").open("a+b")
-    if os.name == "nt":
-        import msvcrt
+    try:
+        if os.name == "nt":
+            import msvcrt
 
-        file.seek(0)
-        msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
-    else:
-        import fcntl
+            file.seek(0)
+            try:
+                msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError as exc:
+                if exc.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK) or getattr(
+                    exc, "winerror", None
+                ) in (32, 33, 36):
+                    raise AlreadyRunning from exc
+                raise
+        else:
+            import fcntl
 
-        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise AlreadyRunning from exc
+    except BaseException:
+        file.close()
+        raise
     return file
 
 
@@ -83,13 +114,18 @@ async def run(mode):
             await api.open()
         except Failure as exc:
             # Keep the private recovery controls available even after a cold start.
-            if mode != "run" or not expected or str(exc) != "auth":
+            if mode != "run" or str(exc) != "auth":
                 raise
         except FileNotFoundError as exc:
             raise SetupError(
                 "Исполняемый файл SDK не найден. Запустите установщик заново."
             ) from exc
-        db = Store(directory / "panel.sqlite", owner, api.account)
+        # A legacy, expired Netscape file may have no seller id at all.
+        # Do not bind a real database until the owner verifies a seller.
+        unbound = api.offline and not expected
+        db = Store(
+            ":memory:" if unbound else directory / "panel.sqlite", owner, api.account
+        )
         if mode == "import":
             item, path = sys.argv[2:]
             await api.call("item", key=item)
@@ -102,7 +138,7 @@ async def run(mode):
                 f"Telegram отклонил токен основного бота. Обновите его через {launch_command('setup')}."
             ) from exc
         except (TelegramAPIError, OSError, asyncio.TimeoutError) as exc:
-            raise SetupError(
+            raise NetworkUnavailable(
                 "Telegram недоступен. Проверьте подключение и повторите запуск."
             ) from exc
         helpers = helper_bots(cfg)
@@ -127,6 +163,7 @@ async def run(mode):
             )
             return
         panel = Panel(bot, owner, db, api, helpers=helpers, root=STATE)
+        panel.outbox.start()
         dispatcher = Dispatcher()
         dispatcher.include_router(panel.router)
         commands = {
@@ -171,6 +208,7 @@ async def run(mode):
                 await panel.open(("home",))
             except (TelegramAPIError, OSError, asyncio.TimeoutError):
                 print("Не удалось прислать меню. Откройте /menu вручную.", flush=True)
+        log("started")
         print("Playerok Vexel запущен. Для управления откройте /menu.", flush=True)
         polling = asyncio.create_task(
             dispatcher.start_polling(
@@ -197,13 +235,15 @@ async def run(mode):
             await dispatcher.stop_polling()
         return panel.restart.is_set()
     finally:
+        log("stopped")
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         if panel:
+            await panel.close_jobs()
+            await panel.outbox.close()
             panel.login.clear()
             panel.editor.clear()
-            await panel.cancel_profile()
         try:
             await api.close()
         finally:
@@ -225,7 +265,7 @@ def main():
         from .banner import intro
 
         intro()
-    logging.disable(logging.CRITICAL)
+    configure()
     try:
         if mode == "approve":
             if len(sys.argv) != 4:
@@ -249,6 +289,10 @@ def main():
                 setup_helpers()
                 return
             if mode == "setup" or not (STATE / "config.json").exists():
+                if mode == "run" and os.getenv("VEXEL_SERVICE") == "1":
+                    raise SetupError(
+                        f"Настройка не завершена. Выполните {launch_command('setup')} в SSH-терминале."
+                    )
                 wizard()
                 if mode == "setup":
                     print(
@@ -262,23 +306,31 @@ def main():
             os.execv(sys.executable, [sys.executable, "-m", "vexel", "run"])
     except KeyboardInterrupt:
         return
-    except (SetupError, PluginError, LoginError) as exc:
+    except NetworkUnavailable as exc:
         sys.exit(str(exc))
+    except (SetupError, PluginError, LoginError) as exc:
+        configuration_error(str(exc))
     except EOFError:
         sys.exit("Ввод прерван. Запустите настройку снова в интерактивном терминале.")
-    except BlockingIOError:
-        sys.exit("Playerok Vexel уже запущен. Остановите его перед настройкой.")
+    except AlreadyRunning:
+        configuration_error(
+            "Playerok Vexel уже запущен. Остановите его перед настройкой."
+        )
     except BindingError:
-        sys.exit(
+        configuration_error(
             "База принадлежит другому владельцу или аккаунту. Проверьте ID и сессию. Для нового аккаунта укажите отдельный каталог VEXEL_HOME."
         )
     except Failure as exc:
+        log("worker_failed", level=logging.ERROR, reason=str(exc))
         if str(exc) == "auth":
             sys.exit(
                 "Playerok отклонил сессию. Обновите cookies через bash start.sh setup или Start.bat setup."
             )
-        sys.exit(f"Playerok недоступен ({exc}). Проверьте сессию и сеть.")
+        sys.exit(
+            f"Playerok недоступен ({safe_reason(str(exc))}). Проверьте сессию и сеть."
+        )
     except Exception as exc:  # noqa: BLE001 - never print raw exceptions containing credentials
+        log("worker_failed", level=logging.ERROR)
         sys.exit(
             f"Playerok Vexel: {type(exc).__name__}. Проверьте настройки, права, подключение и привязку аккаунта."
         )

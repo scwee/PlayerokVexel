@@ -67,6 +67,7 @@ class Refunds:
             if current and current.deal == order.deal and current.chat == order.chat:
                 await self.forum.order_event(data)
             return self.unavailable()
+        self.db.remember_deal(data)
         return confirm(
             "Вернуть деньги покупателю?",
             Card(

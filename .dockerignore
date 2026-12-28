@@ -12,7 +12,9 @@
 !bot/bridge/Cargo.toml
 !bot/bridge/Cargo.lock
 !bot/bridge/src/
-!bot/bridge/src/main.rs
+!bot/bridge/src/*.rs
+!bot/bridge/tests/
+!bot/bridge/tests/protocol.rs
 !bot/vexel/
 !bot/vexel/*.py
 !bot/vexel/banner.txt

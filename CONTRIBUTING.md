@@ -4,7 +4,7 @@
 
 ## Перед отправкой изменений
 
-Из корня проекта выполните проверки без подключения к реальным аккаунтам.
+Для проверок установите Ruff 0.15.5, cargo-audit 0.23.0 и зависимости из `bot/requirements.txt`. Выполните команды из корня проекта. Контрактные тесты запускают локальный HTTP-сервер с вымышленными данными и отдельный тестовый процесс моста. Доступ к аккаунтам не требуется.
 
 ```sh
 cargo fmt --check
@@ -14,6 +14,14 @@ cargo clippy --locked --manifest-path bot/bridge/Cargo.toml --target-dir target 
 cargo build --locked --manifest-path bot/bridge/Cargo.toml --target-dir target
 cargo build --locked --all-features
 cargo check --locked --no-default-features
+cargo test --locked --all-features
+cargo test --locked --no-default-features
+cargo test --locked --manifest-path bot/bridge/Cargo.toml --target-dir target
+cargo audit --file Cargo.lock
+cargo audit --file bot/bridge/Cargo.lock
+ruff check bot
+ruff format --check bot
+(cd bot && python -m unittest discover -s tests)
 bash install.sh --build-only
 ```
 

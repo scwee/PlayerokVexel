@@ -73,7 +73,7 @@ pub(crate) struct Snapshot {
     versions: HashMap<String, String>,
     sequence: u64,
 }
-#[derive(PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct ChatState {
     last: Option<String>,
     unread: Option<u64>,
@@ -149,6 +149,8 @@ impl Client {
                 recent: HashSet::new(),
                 synced: false,
                 reviews_failed: false,
+                history: History::default(),
+                broken_chats: HashSet::new(),
             };
             if let Err(e) = engine.run().await {
                 let _ = engine.tx.send(Err(e)).await;
@@ -170,7 +172,47 @@ struct Engine {
     recent: HashSet<String>,
     synced: bool,
     reviews_failed: bool,
+    history: History,
+    broken_chats: HashSet<String>,
 }
+
+// The SDK has no documented sort value for deals or testimonials. Read the
+// default head through the first page overlapping the last successful snapshot,
+// revisit open deals by id, and periodically reconcile the entire collection.
+const FULL_INTERVAL: Duration = Duration::from_secs(6 * 3600);
+const PAGE_SIZE: usize = 100;
+const OPEN_BATCH: usize = 10;
+
+#[derive(Default)]
+struct History {
+    deals: Option<Instant>,
+    reviews: Option<Instant>,
+    next_open: usize,
+}
+
+fn due(last: Option<Instant>) -> bool {
+    last.is_none_or(|t| t.elapsed() >= FULL_INTERVAL)
+}
+
+async fn scan<'a, T: serde::de::DeserializeOwned + 'a>(
+    list: List<'a, T>,
+    full: bool,
+    mut observe: impl FnMut(T) -> Result<bool>,
+) -> Result<()> {
+    let stream = list.first(PAGE_SIZE).stream(usize::MAX);
+    pin_mut!(stream);
+    let mut overlap = false;
+    let mut count = 0;
+    while let Some(row) = stream.try_next().await? {
+        overlap |= observe(row)?;
+        count += 1;
+        if !full && overlap && count % PAGE_SIZE == 0 {
+            break;
+        }
+    }
+    Ok(())
+}
+
 impl Engine {
     async fn emit(&self, event: Event) -> Result<()> {
         self.tx
@@ -223,7 +265,9 @@ impl Engine {
                 _ = sleep_until(next) => None,
                 f = frames.recv(), if self.client.0.config.ws && ready => Some(f.ok_or(Error::Transport)?)
             };
-            let mut chats = !push || last_sync.elapsed() >= Duration::from_secs(300);
+            let mut chats = !push
+                || !self.broken_chats.is_empty()
+                || last_sync.elapsed() >= Duration::from_secs(300);
             let scheduled = frame.is_none();
             let mut data = None;
             match frame {
@@ -332,11 +376,13 @@ impl Engine {
     }
     async fn poll(&mut self, chats: bool) -> Result<()> {
         let mut events = vec![];
-        let deals = self.deals(&mut events).await?;
+        let full = due(self.history.deals);
+        let deals = self.deals(&mut events, full).await?;
         let mut current = HashMap::with_capacity(if chats { self.state.chats.len() } else { 0 });
         if chats {
             let limit = self.client.0.config.limit;
-            let stream = self.client.chats().list().first(100).stream(limit + 1);
+            let client = self.client.clone();
+            let stream = client.chats().list().first(100).stream(limit + 1);
             pin_mut!(stream);
             let mut count = 0;
             while let Some(c) = stream.try_next().await? {
@@ -345,17 +391,21 @@ impl Engine {
                     return Err(Error::Overflow);
                 }
                 let key = c.id.clone();
-                let state = self.chat(c, &mut events).await?;
-                current.insert(key, state);
+                if let Some(state) = self.sync_chat(c, &mut events).await? {
+                    current.insert(key, state);
+                } else if let Some(old) = self.state.chats.get(&key) {
+                    current.insert(key, old.clone());
+                }
             }
         }
+        let full_reviews = due(self.history.reviews);
         let reviews = if self.client.0.config.reviews {
-            match self.review_snapshot().await {
+            match self.review_snapshot(full_reviews).await {
                 Ok((snapshot, changes)) => {
                     events.extend(changes);
                     Some(snapshot)
                 }
-                Err(Error::Authentication) => return Err(Error::Authentication),
+                Err(e @ (Error::Authentication | Error::Storage)) => return Err(e),
                 Err(_) => {
                     // A partial collection must not replace the last successful baseline.
                     events.push(Event::ReviewsUnavailable);
@@ -367,15 +417,24 @@ impl Engine {
         };
         let state = Arc::get_mut(&mut self.state).unwrap();
         let reviews_available = reviews.is_some();
-        if reviews_available {
-            state.reviews = reviews;
+        if let Some(changes) = reviews {
+            state
+                .reviews
+                .get_or_insert_with(HashMap::new)
+                .extend(changes);
         }
-        state.deals = deals;
+        state.deals.extend(deals);
         if chats {
             state.chats = current
         }
         state.initialized = true;
         self.save(events).await?;
+        if full {
+            self.history.deals = Some(Instant::now());
+        }
+        if full_reviews && reviews_available {
+            self.history.reviews = Some(Instant::now());
+        }
         if !self.synced || (self.reviews_failed && reviews_available) {
             self.emit(Event::Synchronized { reviews_available }).await?;
         }
@@ -383,70 +442,129 @@ impl Engine {
         self.reviews_failed = self.client.0.config.reviews && !reviews_available;
         Ok(())
     }
-    async fn review_snapshot(&self) -> Result<(HashMap<String, String>, Vec<Event>)> {
-        let limit = self.client.0.config.limit;
-        let stream = self.client.reviews().list().first(100).stream(limit + 1);
-        pin_mut!(stream);
+    async fn review_snapshot(&self, full: bool) -> Result<(HashMap<String, String>, Vec<Event>)> {
         let mut current = HashMap::new();
         let mut changes = Vec::new();
-        let mut count = 0;
-        while let Some(review) = stream.try_next().await? {
-            count += 1;
-            if count > limit {
-                return Err(Error::Overflow);
+        scan(self.client.reviews().list(), full, |review| {
+            let key = review.id.clone();
+            let old = self.state.reviews.as_ref().and_then(|r| r.get(&key));
+            if current.contains_key(&key) {
+                return Ok(old.is_some());
             }
             let mut digest = Sha256::new();
             serde_json::to_writer(&mut digest, &review).map_err(|_| Error::Protocol("review"))?;
             let version = format!("{:x}", digest.finalize());
-            let key = review.id.clone();
-            if let Some(old) = &self.state.reviews {
-                match old.get(&key) {
-                    None => changes.push(Event::ReviewCreated(review)),
-                    Some(prior) if prior != &version => changes.push(Event::ReviewUpdated(review)),
+            match old {
+                None if self.state.reviews.is_some() => changes.push(Event::ReviewCreated(review)),
+                Some(prior) if prior != &version => changes.push(Event::ReviewUpdated(review)),
+                _ => {}
+            }
+            current.insert(key, version);
+            Ok(old.is_some())
+        })
+        .await?;
+        Ok((current, changes))
+    }
+    async fn deals(
+        &mut self,
+        events: &mut Vec<Event>,
+        full: bool,
+    ) -> Result<HashMap<String, DealState>> {
+        let mut current = HashMap::new();
+        scan(self.client.deals().list(), full, |d| {
+            let known = self.state.deals.contains_key(&d.id);
+            self.observe_deal(d, &mut current, events);
+            Ok(known)
+        })
+        .await?;
+        if !full {
+            // Rotate the tail so an unusually large number of unfinished orders
+            // cannot starve the next poll. Missing/forbidden details keep their baseline.
+            let mut open: Vec<_> = self
+                .state
+                .deals
+                .iter()
+                .filter(|(id, d)| {
+                    !current.contains_key(*id)
+                        && (d.problem == Some(true)
+                            || matches!(d.status.as_deref(), Some("PENDING" | "PAID" | "SENT")))
+                })
+                .map(|(id, _)| id)
+                .collect();
+            open.sort_unstable();
+            let n = open.len();
+            if n > 0 {
+                open.rotate_left(self.history.next_open % n);
+                self.history.next_open = (self.history.next_open + OPEN_BATCH.min(n)) % n;
+            }
+            for id in open.into_iter().take(OPEN_BATCH) {
+                match self.client.deals().get(id).await {
+                    Ok(Some(deal)) if deal.id == *id => {
+                        self.observe_deal(deal, &mut current, events)
+                    }
+                    Err(e @ (Error::Authentication | Error::Storage)) => return Err(e),
+                    Err(Error::RateLimited | Error::Transport) => break,
                     _ => {}
                 }
             }
-            current.insert(key, version);
-        }
-        Ok((current, changes))
-    }
-    async fn deals(&self, events: &mut Vec<Event>) -> Result<HashMap<String, DealState>> {
-        let limit = self.client.0.config.limit;
-        let stream = self.client.deals().list().first(100).stream(limit + 1);
-        pin_mut!(stream);
-        let mut current = HashMap::with_capacity(self.state.deals.len());
-        let mut count = 0;
-        while let Some(d) = stream.try_next().await? {
-            count += 1;
-            if count > limit {
-                return Err(Error::Overflow);
-            }
-            let old = self.state.deals.get(&d.id);
-            let state = DealState {
-                status: d.status.clone(),
-                problem: d.has_problem,
-            };
-            if self.state.initialized && old != Some(&state) {
-                events.push(if old.is_none() {
-                    Event::DealCreated(d.clone())
-                } else {
-                    Event::DealUpdated(d.clone())
-                });
-                if old.and_then(|s| s.status.as_ref()) != d.status.as_ref() {
-                    if d.status.as_deref() == Some("PAID") {
-                        events.push(Event::DealPaid(d.clone()))
-                    } else if old.is_some() {
-                        events.push(Event::DealStatusChanged(d.clone()))
-                    }
-                }
-                if d.has_problem == Some(true) && old.and_then(|s| s.problem) != Some(true) {
-                    events.push(Event::DealProblem(d.clone()))
-                }
-            }
-            current.insert(d.id, state);
         }
         Ok(current)
     }
+
+    fn observe_deal(
+        &self,
+        d: Deal,
+        current: &mut HashMap<String, DealState>,
+        events: &mut Vec<Event>,
+    ) {
+        if current.contains_key(&d.id) {
+            return;
+        }
+        let old = self.state.deals.get(&d.id);
+        let state = DealState {
+            status: d.status.clone(),
+            problem: d.has_problem,
+        };
+        if self.state.initialized && old != Some(&state) {
+            events.push(if old.is_none() {
+                Event::DealCreated(d.clone())
+            } else {
+                Event::DealUpdated(d.clone())
+            });
+            if old.and_then(|s| s.status.as_ref()) != d.status.as_ref() {
+                if d.status.as_deref() == Some("PAID") {
+                    events.push(Event::DealPaid(d.clone()))
+                } else if old.is_some() {
+                    events.push(Event::DealStatusChanged(d.clone()))
+                }
+            }
+            if d.has_problem == Some(true) && old.and_then(|s| s.problem) != Some(true) {
+                events.push(Event::DealProblem(d.clone()))
+            }
+        }
+        current.insert(d.id, state);
+    }
+    async fn sync_chat(&mut self, c: Chat, out: &mut Vec<Event>) -> Result<Option<ChatState>> {
+        let id = c.id.clone();
+        let boundary = out.len();
+        match self.chat(c, out).await {
+            Ok(state) => {
+                self.broken_chats.remove(&id);
+                Ok(Some(state))
+            }
+            Err(e @ (Error::Authentication | Error::Storage)) => Err(e),
+            Err(_) => {
+                // ChatUpdated is staged before fetching messages. Roll it back
+                // together with partial history, leaving other chats untouched.
+                out.truncate(boundary);
+                if self.broken_chats.insert(id.clone()) {
+                    out.push(Event::Gap { chat_id: Some(id) });
+                }
+                Ok(None)
+            }
+        }
+    }
+
     async fn chat(&self, c: Chat, out: &mut Vec<Event>) -> Result<ChatState> {
         let old = self.state.chats.get(&c.id);
         let state = ChatState {
@@ -515,14 +633,19 @@ impl Engine {
                 return Ok(false);
             }
             let c: Chat = serde_json::from_value(v).map_err(|_| Error::Protocol("chat"))?;
-            let state = self.chat(c, &mut events).await?;
+            let Some(state) = self.sync_chat(c, &mut events).await? else {
+                if !events.is_empty() {
+                    self.save(events).await?;
+                }
+                return Ok(false);
+            };
             if events
                 .iter()
                 .any(|e| matches!(e,Event::Message{message,..} if message.deal.is_some()))
             {
                 let mut confirmed = vec![];
-                let deals = self.deals(&mut confirmed).await?;
-                Arc::get_mut(&mut self.state).unwrap().deals = deals;
+                let deals = self.deals(&mut confirmed, false).await?;
+                Arc::get_mut(&mut self.state).unwrap().deals.extend(deals);
                 confirmed.append(&mut events);
                 events = confirmed;
             }
@@ -570,3 +693,6 @@ impl Engine {
         Ok(name == "chatUpdated")
     }
 }
+
+#[cfg(test)]
+mod tests;

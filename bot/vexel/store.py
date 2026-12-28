@@ -59,6 +59,92 @@ class Store:
             self.db.close()
             raise BindingError("different owner or account")
         self.set("binding", [owner, account])
+        # Additive, idempotent migration, after checking ownership of older databases.
+        self.db.executescript("""
+        CREATE TABLE IF NOT EXISTS notifications(
+            id INTEGER PRIMARY KEY, recipient INTEGER NOT NULL, topic TEXT NOT NULL,
+            action TEXT, attempt INTEGER NOT NULL DEFAULT 0, due REAL NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS notifications_order ON notifications(recipient,id);
+        CREATE TABLE IF NOT EXISTS navigation(
+            bot INTEGER NOT NULL, chat INTEGER NOT NULL, mid INTEGER NOT NULL,
+            buttons TEXT NOT NULL, PRIMARY KEY(bot,chat,mid)
+        );
+        CREATE TABLE IF NOT EXISTS display_names(
+            kind TEXT NOT NULL, id TEXT NOT NULL, lot TEXT, buyer TEXT,
+            PRIMARY KEY(kind,id)
+        );
+        """)
+
+    def remember(self, kind, key, *, lot=None, buyer=None):
+        """Only public labels. Never store a full API object, message or stock here."""
+        lot = " ".join((lot or "").split())[:100] or None
+        buyer = " ".join((buyer or "").split())[:64] or None
+        if not key or not (lot or buyer):
+            return
+        with self.db:
+            self.db.execute(
+                "INSERT INTO display_names(kind,id,lot,buyer) VALUES(?,?,?,?)"
+                " ON CONFLICT(kind,id) DO UPDATE SET lot=COALESCE(excluded.lot,lot),"
+                " buyer=COALESCE(excluded.buyer,buyer)"
+                " WHERE (excluded.lot IS NOT NULL AND excluded.lot IS NOT lot)"
+                " OR (excluded.buyer IS NOT NULL AND excluded.buyer IS NOT buyer)",
+                (kind, key, lot, buyer),
+            )
+
+    def remember_deal(self, deal):
+        if deal.get("direction") != "OUT":
+            return
+        item = deal.get("item") or {}
+        buyer = (deal.get("user") or {}).get("username")
+        title = item.get("name")
+        self.remember("deal", deal.get("id"), lot=title, buyer=buyer)
+        self.remember("lot", item.get("id"), lot=title)
+        self.remember("chat", (deal.get("chat") or {}).get("id"), buyer=buyer)
+
+    def names(self, kind, key):
+        row = self.db.execute(
+            "SELECT lot,buyer FROM display_names WHERE kind=? AND id=?", (kind, key)
+        ).fetchone()
+        if row:
+            return tuple(
+                (label, value)
+                for label, value in zip(("Лот", "Покупатель"), row)
+                if value
+            )
+        if kind == "lot":
+            title = self.get("lot_names", {}).get(key)
+            if title:
+                return (("Лот", title),)
+        if kind == "chat":
+            queued = self.waiting(key)
+            name = queued["name"] if queued else self.get("pins", {}).get(key)
+            if name:
+                return (("Покупатель", name),)
+        return ()
+
+    def navigation(self, bot, chat, mid):
+        row = self.db.execute(
+            "SELECT buttons FROM navigation WHERE bot=? AND chat=? AND mid=?",
+            (bot, chat, mid),
+        ).fetchone()
+        return json.loads(row[0]) if row else {}
+
+    def set_navigation(self, bot, chat, mid, actions):
+        with self.db:
+            if not actions:
+                self.db.execute(
+                    "DELETE FROM navigation WHERE bot=? AND chat=? AND mid=?",
+                    (bot, chat, mid),
+                )
+                return
+            self.db.execute(
+                "INSERT OR REPLACE INTO navigation VALUES (?,?,?,?)",
+                (bot, chat, mid, json.dumps(actions)),
+            )
+            self.db.execute(
+                "DELETE FROM navigation WHERE rowid <= (SELECT rowid FROM navigation ORDER BY rowid DESC LIMIT 1 OFFSET 4096)"
+            )
 
     def get(self, key, default=None):
         row = self.db.execute("SELECT v FROM settings WHERE k=?", (key,)).fetchone()
@@ -85,20 +171,30 @@ class Store:
             return self.put(item, file)
 
     def put(self, item, lines):
-        before = self.db.total_changes
+        return self.put_report(item, lines, strict=True)[0]
+
+    def put_report(self, item, lines, *, strict=False):
+        added = duplicates = long = 0
         with self.db:
             for content in lines:
                 content = content.strip()
                 if not content:
                     continue
                 if len(content) > 3000:
-                    raise ValueError("length")
+                    if strict:
+                        raise ValueError("length")
+                    long += 1
+                    continue
                 tag = sha256((item + "\0" + content).encode()).hexdigest()
-                self.db.execute(
+                row = self.db.execute(
                     "INSERT OR IGNORE INTO stock(item,content,tag) VALUES(?,?,?)",
                     (item, content, tag),
                 )
-        return self.db.total_changes - before
+                if row.rowcount:
+                    added += 1
+                else:
+                    duplicates += 1
+        return added, duplicates, long
 
     def count(self, item):
         return self.db.execute(
@@ -108,7 +204,7 @@ class Store:
     def reserve(self, item, deal):
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            if self.action("delivery:" + deal) or self.action("refund:" + deal):
+            if self.refund_blocked(deal):
                 return None
             row = self.db.execute(
                 "SELECT id,content FROM stock WHERE item=? AND deal IS NULL ORDER BY id LIMIT 1",
@@ -142,7 +238,11 @@ class Store:
                 key != "refund:" + item or self.refund_blocked(item)
             ):
                 return False
-            if kind == "sent" and self.action("refund:" + item):
+            if kind == "sent" and (
+                self.action("refund:" + item)
+                or "delivery:" + item in self.active
+                or self.blocked("sent", item)
+            ):
                 return False
             if budget is not None and self.spent() + cost > budget:
                 return False
@@ -170,13 +270,51 @@ class Store:
             (day,),
         ).fetchone()[0]
 
+    def reconcile_delivery(self, key, *, delivered):
+        """Resolve an uncertain reservation exactly once, without resending the order."""
+        if (
+            key in self.active
+            or not key.startswith("delivery:")
+            or type(delivered) is not bool
+        ):
+            return False
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            record = self.action(key)
+            if (
+                not record
+                or record["kind"] != "delivery"
+                or record["state"] not in ("pending", "check")
+            ):
+                return False
+            change = "content=NULL" if delivered else "deal=NULL"
+            row = self.db.execute(
+                f"UPDATE stock SET {change} WHERE deal=? AND item=? AND content IS NOT NULL",
+                (key.removeprefix("delivery:"), record["item"]),
+            )
+            if row.rowcount != 1:
+                return False
+            # Keep the original operation key as a permanent replay guard.
+            self.db.execute(
+                "UPDATE actions SET state=? WHERE k=?",
+                ("checked" if delivered else "returned", key),
+            )
+            return True
+
     def finish(self, key, state="done"):
         with self.db:
+            if key.startswith("delivery:"):
+                if state == "checked":
+                    self.db.execute(
+                        "UPDATE actions SET state='checked' WHERE k=? AND state='sent'",
+                        (key,),
+                    )
+                    return
+                if state in ("done", "sent"):
+                    self.db.execute(
+                        "UPDATE stock SET content=NULL WHERE deal=?", (key[9:],)
+                    )
             self.db.execute("UPDATE actions SET state=? WHERE k=?", (state, key))
-            if key.startswith("delivery:") and state in ("done", "sent", "checked"):
-                self.db.execute(
-                    "UPDATE stock SET content=NULL WHERE deal=?", (key[9:],)
-                )
 
     @contextmanager
     def performing(self, key):
@@ -198,7 +336,7 @@ class Store:
         if (
             record
             and key not in self.active
-            and record["state"] not in ("done", "checked")
+            and record["state"] not in ("done", "checked", "returned")
         ):
             self.finish(key, "checked")
 
@@ -209,7 +347,7 @@ class Store:
             else ""
         )
         return self.db.execute(
-            "SELECT * FROM actions WHERE state NOT IN ('done','checked')"
+            "SELECT * FROM actions WHERE state NOT IN ('done','checked','returned')"
             + exclude
             + " ORDER BY ts DESC, rowid DESC LIMIT ? OFFSET ?",
             (*self.active, limit, offset),
@@ -217,14 +355,14 @@ class Store:
 
     def history(self, limit, offset):
         return self.db.execute(
-            "SELECT * FROM actions WHERE state IN ('done','checked') ORDER BY rowid DESC LIMIT ? OFFSET ?",
+            "SELECT * FROM actions WHERE state IN ('done','checked','returned') ORDER BY rowid DESC LIMIT ? OFFSET ?",
             (limit, offset),
         ).fetchall()
 
     def blocked(self, kind, item):
         return bool(
             self.db.execute(
-                "SELECT 1 FROM actions WHERE item=? AND kind=? AND state NOT IN ('done','checked') LIMIT 1",
+                "SELECT 1 FROM actions WHERE item=? AND kind=? AND state NOT IN ('done','checked','returned') LIMIT 1",
                 (item, kind),
             ).fetchone()
         )
@@ -343,7 +481,7 @@ class Store:
 
     def pending_count(self):
         return self.db.execute(
-            "SELECT count(*) FROM actions WHERE state NOT IN ('done','checked')"
+            "SELECT count(*) FROM actions WHERE state NOT IN ('done','checked','returned')"
         ).fetchone()[0] - len(self.active)
 
     def inventory(self):

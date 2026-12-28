@@ -1,5 +1,6 @@
 import asyncio
 import time
+from dataclasses import replace
 from decimal import InvalidOperation
 
 from aiogram import Router
@@ -7,16 +8,18 @@ from aiogram.exceptions import TelegramAPIError
 from aiogram.types import CallbackQuery, Message
 
 from . import __version__, lots, media
-from .automation import Engine, local_plugins
+from .automation import Engine, delivery_target, local_plugins, sale
 from .bridge import Failure
 from .catalog import Catalog
 from .config import STATE, launch_command
 from .forum import Forum, ForumError, owner_message
 from .forum_menu import ACTIONS as FORUM_ACTIONS
 from .forum_menu import ForumMenu
+from .jobs import PanelJobs, mode
 from .journal import Journal
 from .labels import duration, flag, money
 from .login import Login, looks_sensitive
+from .outbox import Notice, Outbox
 from .plugins import PluginError, discard, inbox_files, queued, receive
 from .refunds import Refunds
 from .replies import Replies
@@ -26,6 +29,20 @@ from .ui import button as b
 from .updates import PROJECT_REPO, Updates, repository
 
 BACK = [b("‹ Автоматизация", "auto")]
+INPUT_HINTS = {
+    "price": "Цена должна быть больше нуля. Пример — 199,90 ₽. Введите только число.",
+    "name": "Название должно содержать от 1 до 1500 символов.",
+    "description": "Описание должно содержать от 1 до 1500 символов.",
+    "priority": "Укажите интервал от 5 до 525600 минут и цену от 0 ₽ через пробел. Пример — 120 15.",
+    "budget": "Введите сумму от 0 ₽ с точностью до копейки. Ноль остановит покупки.",
+    "product": "Укажите {product} ровно один раз. Шаблон должен быть не длиннее 500 символов.",
+    "reply": "Введите от 1 до 1600 символов или отправьте вложение.",
+    "command": "Команда до 50 символов, затем пробел и ответ до 1500 символов.",
+    "group": "Нужен отрицательный числовой ID другой группы уведомлений.",
+    "repository": "Укажите адрес GitHub или имя владельца и репозитория в формате OWNER/REPO.",
+    "shortcut": "Укажите свободное название до 36 символов, со следующей строки — ответ до 1600 символов.",
+    "shortcut_edit": "Введите текст ответа от 1 до 1600 символов.",
+}
 FEATURES = {
     "reply": "Автоответы",
     "delivery": "Автовыдача",
@@ -54,9 +71,28 @@ ERRORS = {
 }
 
 
+def input_back(step):
+    kind, *args = step
+    if kind == "shortcut":
+        return ("quick", *args)
+    if kind == "shortcut_edit":
+        return ("quick",)
+    if kind == "reply":
+        return ("chat", args[0])
+    return {
+        "group": ("alerts",),
+        "command": ("commands",),
+        "repository": ("updates",),
+        "budget": ("auto",),
+        "cookies": ("cookies",),
+        "upload": ("plugins",),
+        "editor": ("items",),
+    }.get(kind, ("lot", args[0]) if args else ("home",))
+
+
 class Panel:
     def __init__(self, bot, owner, db, api, helpers=(), *, root=STATE):
-        self.ui = UI(bot)
+        self.ui = UI(bot, db, owner)
         self.editor = lots.Editor(api, db, bot)
         self.login = Login(root, owner, api, self.ui)
         self.owner = owner
@@ -68,11 +104,12 @@ class Panel:
         self.refunds = Refunds(self.forum)
         self.replies = Replies(db)
         self.journal = Journal(db, api)
+        self.outbox = Outbox(db, self._send_notice)
         self.engine = Engine(db, api, self.notify, self.forum, self.replies, self.login)
         self.started = time.monotonic()
         self.catalog = Catalog(db, api, self.replies, self.forum)
         self.restart = asyncio.Event()
-        self.profile_job = None
+        self.jobs = PanelJobs(self)
         self.prompt = None
         self.prompt_mid = None
         self.router = Router()
@@ -96,64 +133,62 @@ class Panel:
                 continue
             if chat != self.owner and str(chat) not in self.db.get("chats", {}):
                 continue
-            rows = None
-            if chat == self.owner:
-                captions = {
-                    "chat": "Ответить в чате",
-                    "lot": "К лоту",
-                    "deal": "К сделке",
-                    "reviews": "Все отзывы",
-                    "audit": "К журналу",
-                    "health": "Проверить",
-                    "cookies": "Проверить вход",
-                    "plugins": "К плагинам",
-                }
-                rows = (
-                    [[b(captions.get(action[0], "Открыть"), *action)]]
-                    if action
-                    else [HOME]
+            self.outbox.put(
+                chat, Notice(topic, title, text, action, tuple(attachments))
+            )
+
+    async def _send_notice(self, chat, notice):
+        topic, action = notice.topic, notice.action
+        if topic in self.db.get(f"mute:{chat}", []):
+            return
+        if chat != self.owner:
+            if str(chat) not in self.db.get("chats", {}) or topic == "error":
+                return
+            if topic == "messages":
+                await self.ui.show(
+                    chat, "Новое сообщение", "Откройте личный чат с ботом."
                 )
-                if topic == "messages" and action and action[0] == "chat":
-                    rows = [
-                        [
-                            b("Ответить", "ask", "reply", *action[1:]),
-                            b("К переписке", "chat", action[1]),
-                        ]
-                    ]
+            else:
+                await self.ui.show(chat, notice.title, notice.text)
+            return
+        captions = {
+            "chat": "Ответить в чате",
+            "lot": "К лоту",
+            "deal": "К сделке",
+            "reviews": "Все отзывы",
+            "audit": "К журналу",
+            "health": "Проверить",
+            "cookies": "Проверить вход",
+            "plugins": "К плагинам",
+        }
+        rows = [[b(captions.get(action[0], "Открыть"), *action)]] if action else [HOME]
+        incoming = topic == "messages" and action and action[0] == "chat"
+        if incoming:
+            rows = [
+                [
+                    b("Ответить", "ask", "reply", *action[1:]),
+                    b("К переписке", "chat", action[1]),
+                ]
+            ]
+        result = await self.ui.show(
+            chat, notice.title, notice.text, rows, notification=True
+        )
+        if incoming and len(action) == 3:
+            self.db.bind_alert(
+                action[1],
+                action[2],
+                self.ui.bot.id,
+                getattr(result, "message_id", None),
+            )
+        for url in notice.attachments:
             try:
-                if chat != self.owner and topic == "messages":
-                    await self.ui.show(
-                        chat, "Новое сообщение", "Откройте личный чат с ботом."
-                    )
-                else:
-                    if chat == self.owner and attachments:
-                        for url in attachments:
-                            try:
-                                await media.forward(
-                                    self.ui.bot, chat, url, caption=clip(title, 90)
-                                )
-                            except media.ERRORS:
-                                text = Card(
-                                    quote=text.quote,
-                                    lead="📎 Вложение доступно в чате Playerok.",
-                                )
-                                break
-                    result = await self.ui.show(chat, title, text, rows)
-                    if (
-                        chat == self.owner
-                        and topic == "messages"
-                        and action
-                        and len(action) == 3
-                        and action[0] == "chat"
-                    ):
-                        self.db.bind_alert(
-                            action[1],
-                            action[2],
-                            self.ui.bot.id,
-                            getattr(result, "message_id", None),
-                        )
-            except (TelegramAPIError, OSError, asyncio.TimeoutError):
-                self.db.set("notify_fail", int(time.time()))
+                await media.forward(
+                    self.ui.bot, chat, url, caption=clip(notice.title, 90)
+                )
+            except media.ERRORS:
+                # The alert is already delivered. Do not retry its text when a file fails.
+                self.outbox.failed()
+                break
 
     async def message(self, msg: Message):
         if not owner_message(msg, self.owner):
@@ -194,7 +229,13 @@ class Panel:
                 self.prompt = None
                 mid = await self.forum_menu.dismiss(checking=True)
                 return await self.open(action, mid)
-            return await self.forum.reply(msg)
+            if (
+                self.forum.enabled
+                and msg.chat.id == self.forum.group
+                and msg.is_topic_message
+            ):
+                return await self.jobs.topic_reply(msg)
+            return
         if not owner_only(self.owner, msg.from_user.id, msg.chat.id, msg.chat.type):
             return
         if msg.chat_shared:
@@ -230,13 +271,22 @@ class Panel:
         }
         if text in routes:
             self.ui.cancel_confirmations()
+            dest = (
+                input_back(self.prompt[1])
+                if text == "/cancel" and self.prompt
+                else (routes[text],)
+            )
             self.prompt = None
-            return await self.open((routes[text],), mid)
+            return await self.open(dest, mid)
         if self.prompt and self.prompt[1] == ("cookies",):
             deadline, _ = self.prompt
             self.prompt = None
-            view = await self.login.receive(msg, self.prompt_mid, deadline)
-            return await self.ui.show(self.owner, *view, mid=self.login.preview_mid)
+            failure = await self.login.remove_source(msg)
+            if failure:
+                return await self.ui.show(self.owner, *failure, mid=self.prompt_mid)
+            return await self.open(
+                ("cookie_input", msg, self.prompt_mid, deadline), self.prompt_mid
+            )
         if looks_sensitive(text) or looks_sensitive(msg.caption or ""):
             self.prompt = None
             return await self.ui.show(
@@ -254,7 +304,7 @@ class Panel:
             return await self.ui.show(
                 self.owner,
                 "Ввод отменён",
-                "Вы ответили на другое сообщение. Данные не сохранены. Выберите чат заново.",
+                "Вы ответили на другое сообщение. Данные не сохранены. Если в них есть коды, удалите сообщение. Откройте нужный раздел заново.",
                 [[b("Ждут ответа", "inbox")], HOME],
             )
         if msg.reply_to_message and not self.prompt:
@@ -272,7 +322,7 @@ class Panel:
                 return await self.ui.show(
                     self.owner,
                     "Ответ не отправлен",
-                    "Выберите последнее уведомление покупателя или откройте переписку.",
+                    "Если в сообщении есть коды, удалите его. Для ответа выберите последнее уведомление покупателя или откройте переписку.",
                     [[b("Ждут ответа", "inbox"), b("Все чаты", "chats")], HOME],
                 )
             if msg.photo or msg.document:
@@ -309,14 +359,27 @@ class Panel:
                 return await self.open(("media_reply", *action[1:], msg))
             if action[0] == "upload":
                 return await self.upload(msg.document)
+            if action[0] == "stock" and (text or msg.document):
+                try:
+                    await msg.delete()
+                except (TelegramAPIError, OSError, asyncio.TimeoutError):
+                    action = (*action, "delete_failed")
+                if msg.document:
+                    return await self.open(("stock_file", action, msg.document))
             if text:
-                if action[0] == "stock":
-                    try:
-                        await msg.delete()
-                    except (TelegramAPIError, OSError, asyncio.TimeoutError):
-                        action = (*action, "delete_failed")
                 return await self.open(("input", action, text))
             return await self.open(("ask", *action))
+        if text or msg.document or msg.photo or msg.caption:
+            return await self.ui.show(
+                self.owner,
+                "Ввод не принят",
+                Card(
+                    "Нет активного запроса. Данные не сохранены и не отправлены покупателю.",
+                    note="Если вы прислали коды, удалите исходное сообщение. Для пополнения откройте склад, выберите лот и нажмите «Пополнить склад».",
+                ),
+                [[b("Открыть склад", "inventory"), b("Мои лоты", "items")], HOME],
+                mid=mid,
+            )
         await self.open(("home",), mid)
 
     async def upload(self, document):
@@ -388,65 +451,49 @@ class Panel:
         await query.answer()
         self.prompt = None
         await self.forum_menu.dismiss()
-        try:
-            await self.open(action, m.message_id)
-        finally:
-            if self.login.committed:
-                self.restart.set()
-        if action == ("apply", "restart", "bot"):
-            await self.engine.drain()
-            self.restart.set()
+        await self.open(action, None if query.data.startswith("n.") else m.message_id)
 
-    async def cancel_profile(self):
-        if self.profile_job:
-            task, _ = self.profile_job
-            self.profile_job = None
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+    async def close_jobs(self):
+        await self.jobs.close()
+
+    def detach_editor(self):
+        draft = self.editor
+        self.editor = lots.Editor(self.api, self.db, self.ui.bot)
+        return draft
 
     async def open(self, action, mid=None):
+        self.jobs.navigate(mid)
+        if self.jobs.switching and action[0] not in (
+            "home",
+            "health",
+            "inbox",
+            "inventory",
+            "history",
+            "auto",
+            "stop",
+        ):
+            return await self.ui.show(
+                self.owner,
+                "Перезапуск",
+                "Дождитесь открытия нового меню.",
+                [HOME],
+                mid=mid,
+            )
         if action[0] not in ("editor", "lot_input", "new_lot") and action[:2] != (
             "apply",
             "draft",
         ):
             self.editor.clear()
-        if action[:2] != ("apply", "login"):
+        if action[:2] != ("apply", "login") and not self.jobs.switching:
             self.login.clear()
-        if self.profile_job and action[0] == "profile" and mid is None:
-            return
-        if self.profile_job and (action[0] == "profile" or self.profile_job[1] == mid):
-            await self.cancel_profile()
-        if action[0] == "profile" and (
-            len(action) > 1 or not self.catalog.profile.fresh
-        ):
-            if mid:
-                self.db.unbind_alert(self.ui.bot.id, mid)
-            loading = await self.ui.show(
-                self.owner,
-                "👤  Профиль",
-                "Загружаю историю сделок и баланс…",
-                [HOME],
-                mid=mid,
-            )
-            mid = getattr(loading, "message_id", mid)
-            # Polling is sequential. Let the owner leave a large history load.
-            task = asyncio.create_task(self._load_profile(action, mid))
-            self.profile_job = task, mid
-            await asyncio.wait([task], timeout=0.5)
-            return
-        await self._open(action, mid)
-
-    async def _load_profile(self, action, mid):
-        try:
-            await self._open(action, mid)
-        except (TelegramAPIError, OSError, asyncio.TimeoutError):
-            self.db.set("notify_fail", int(time.time()))
-        finally:
-            self.profile_job = None
-
-    async def _open(self, action, mid=None):
         if mid:
             self.db.unbind_alert(self.ui.bot.id, mid)
+        background = mode(action, self.catalog.profile)
+        if background:
+            return await self.jobs.start(action, mid, background == "write")
+        return await self.present(await self.view(action), mid)
+
+    async def view(self, action):
         try:
             view = await self.route(*action)
         except PluginError as exc:
@@ -488,13 +535,17 @@ class Panel:
                 "Данные не сохранены. Повторите действие из меню.",
                 [HOME],
             )
+        return view
+
+    async def present(self, view, mid, *, current=True):
+        prompt = self.prompt if current else None
         try:
             result = await self.ui.show(self.owner, *view, mid=mid)
         except (TelegramAPIError, OSError, asyncio.TimeoutError):
-            if action[0] != "profile":
+            if prompt and prompt is self.prompt:
                 self.prompt = None
             raise
-        if self.prompt and action[0] != "profile":
+        if prompt and prompt is self.prompt:
             self.prompt_mid = getattr(result, "message_id", mid)
 
     @property
@@ -616,6 +667,7 @@ class Panel:
                     ("Синхронизация", self.forum.status),
                     ("Внешние плагины", enabled),
                     ("Требуют проверки", self.journal.waiting),
+                    ("Уведомлений в очереди", self.outbox.pending),
                     ("Версия", __version__),
                 ),
                 note="\n".join(notes),
@@ -629,6 +681,12 @@ class Panel:
 
     async def route(self, action, *args):
         db = self.db
+        if (
+            not self.api.account
+            and action not in ("cookies", "edit_cookies", "cookie_input")
+            and not (action == "apply" and args[:1] == ("login",))
+        ):
+            return self.login.menu(self.catalog.profile.offset)
         if action in ("new_lot", "editor", "lot_input") or (
             action == "apply" and args[0] == "draft"
         ):
@@ -640,13 +698,24 @@ class Panel:
             elif action == "lot_input":
                 view = await self.editor.receive(*args)
             else:
-                view = await self.editor.save(args[1])
+                draft = args[2] if len(args) > 2 else self.editor
+                try:
+                    view = await draft.save(args[1])
+                    if not self.jobs.current():
+                        if draft.prompt:
+                            return lots.EXPIRED
+                        return view
+                    self.editor = draft
+                finally:
+                    if draft is not self.editor:
+                        draft.clear()
             if self.editor.prompt:
                 self.prompt = (time.monotonic() + 300, self.editor.prompt)
             return view
         if action == "tariffs":
             return await lots.tariffs(self.api, *args)
         if action == "publish_preview":
+            db.remember("lot", args[0], lot=args[2]["name"])
             return lots.publish_preview(*args)
         if action == "attachment":
             chat, url = args
@@ -697,6 +766,8 @@ class Panel:
                 back=("chat", chat),
                 submit="Отправить",
             )
+        if action == "cookie_input":
+            return await self.login.receive(*args)
         if action == "cookies":
             return self.login.menu(self.catalog.profile.offset)
         if action == "edit_cookies":
@@ -998,7 +1069,11 @@ class Panel:
                     )
                 return confirm(
                     "Восстанавливать лот?",
-                    "При включённом восстановлении лот появится в продаже повторно. Публикация может быть платной.",
+                    Card(
+                        "При включённом восстановлении лот появится в продаже повторно. Публикация может быть платной.",
+                        fields=db.names("lot", k),
+                        code=k,
+                    ),
                     "switch",
                     table,
                     k,
@@ -1017,7 +1092,11 @@ class Panel:
             }
             return confirm(
                 title[table],
-                self.group_label(k) if table == "chats" else k,
+                self.group_label(k)
+                if table == "chats"
+                else k
+                if table == "commands"
+                else Card(fields=db.names("lot", k), code=k),
                 "delete",
                 table,
                 k,
@@ -1044,7 +1123,7 @@ class Panel:
                         else "Приветствие\nДобрый день! Чем могу помочь?",
                         note="До 1600 символов. {username} заменится именем покупателя. Отмена — /cancel",
                     ),
-                    [[b("Отмена", "quick", "" if editing else args[1], *args[2:])]],
+                    [[b("Отмена", *input_back(args))]],
                 )
             tips = {
                 "repository": "Введите адрес публичного репозитория GitHub или OWNER/REPO. Не присылайте токены.",
@@ -1055,7 +1134,7 @@ class Panel:
                 + media.HELP,
                 "stock": "Лот · "
                 + db.get("lot_names", {}).get(args[1] if len(args) > 1 else "", "")
-                + "\nОдна строка — один товар. Для конфиденциальных данных используйте локальный импорт. Бот попробует удалить сообщение.",
+                + "\nПришлите текст или файл .txt в UTF-8 до 1 МиБ. Одна строка — один товар до 3000 символов. Бот попробует удалить сообщение. Для конфиденциальных данных используйте локальный импорт.",
                 "product": "Введите шаблон с {product}. Также доступны {buyer}, {item}, {deal}.",
                 "priority": "Интервал в минутах и максимальная цена поднятия в рублях через пробел. Например, 120 15.",
                 "budget": "Дневной бюджет поднятий в рублях. 0 останавливает покупки.",
@@ -1075,14 +1154,6 @@ class Panel:
                 "group": "Группа уведомлений",
                 "repository": "Источник обновлений",
             }
-            back = {
-                "reply": ("chat", args[1] if len(args) > 1 else ""),
-                "group": ("alerts",),
-                "command": ("commands",),
-                "repository": ("updates",),
-                "budget": ("auto",),
-            }
-            target = back.get(args[0], ("lot", args[1]) if len(args) > 1 else ("home",))
             return (
                 names[args[0]],
                 Card(
@@ -1092,10 +1163,44 @@ class Panel:
                     else (),
                     note="Отменить ввод — /cancel",
                 ),
-                [[b("Отмена", *target)]],
+                [[b("Отмена", *input_back(args))]],
             )
+        if action == "stock_file":
+            step, document = args
+            try:
+                text = await media.stock_text(self.ui.bot, document)
+            except media.ERRORS:
+                if not self.jobs.current():
+                    return (
+                        "Файл не принят",
+                        "Проверьте размер и кодировку. Если сообщение осталось в чате, удалите его.",
+                        [[b("Пополнить заново", "ask", "stock", step[1])], HOME],
+                    )
+                _, card, rows = await self.route("ask", "stock", step[1])
+                return (
+                    "Файл не принят",
+                    replace(
+                        card,
+                        lead="Проверьте размер, кодировку и содержимое. Нужен непустой .txt в UTF-8 до 1 МиБ без cookies. Пришлите файл повторно.",
+                        note="Удалите исходное сообщение вручную."
+                        if step[-1] == "delete_failed"
+                        else card.note,
+                    ),
+                    rows,
+                )
+            return await self.input(step, text)
         if action == "input":
-            return await self.input(*args)
+            step, text = args
+            try:
+                return await self.input(step, text)
+            except (InvalidOperation, ValueError):
+                hint = INPUT_HINTS.get(step[0])
+                if not hint:
+                    raise
+                title, card, rows = await self.route("ask", *step)
+                if not self.prompt:
+                    return title, card, rows
+                return "Проверьте ввод", replace(card, lead=hint), rows
         if action == "confirm":
             op, key = args
             titles = {
@@ -1108,9 +1213,57 @@ class Panel:
                 "sent": "deal",
                 "deliver": "deal",
             }[op]
+            if dest == "deal":
+                deal = await self.api.call("deal", key=key)
+                if (
+                    not deal
+                    or deal.get("id") != key
+                    or not sale(deal, self.api.account)
+                    or db.action("refund:" + key)
+                ):
+                    return (
+                        "Заказ изменился",
+                        "Проверьте статус сделки и наличие спора.",
+                        [[b("К сделке", "deal", key)], HOME],
+                    )
+                db.remember_deal(deal)
+            fields = db.names(dest, key)
+            extra = ()
+            if op == "deliver":
+                item = deal["item"]["id"]
+                quantity = db.count(item)
+                fields += (("На складе", f"{quantity} шт."),)
+                if db.refund_blocked(key):
+                    return (
+                        "Выдача недоступна",
+                        Card(
+                            "Операция по этому заказу уже зарегистрирована.",
+                            fields=fields,
+                        ),
+                        [[b("К сделке", "deal", key), b("К журналу", "audit")], HOME],
+                    )
+                if (
+                    not quantity
+                    or not db.get("products", {}).get(item)
+                    or not db.get("delivery")
+                ):
+                    return (
+                        "Выдача недоступна",
+                        Card(
+                            "Проверьте остаток, шаблон и настройки выдачи.",
+                            fields=fields,
+                        ),
+                        [
+                            [b("К лоту", "lot", item), b("К сделке", "deal", key)],
+                            BACK,
+                            HOME,
+                        ],
+                    )
+                extra = (delivery_target(deal),)
             return confirm(
                 titles[op],
                 Card(
+                    fields=fields,
                     note="Действие выполнится для выбранного заказа."
                     if dest == "deal"
                     else "",
@@ -1118,6 +1271,7 @@ class Panel:
                 ),
                 op,
                 key,
+                *extra,
                 back=(dest, key),
             )
         if action == "apply":
@@ -1138,11 +1292,17 @@ class Panel:
                 submit="Включить проверку",
             )
         if kind == "stock":
-            n = self.db.put(key, text.splitlines())
+            n, duplicates, long = self.db.put_report(key, text.splitlines())
             return (
                 "Склад",
                 Card(
-                    fields=(("Добавлено", n), ("В наличии", self.db.count(key))),
+                    fields=(
+                        *self.db.names("lot", key),
+                        ("Добавлено", n),
+                        ("Дубли", duplicates),
+                        ("Слишком длинные", long),
+                        ("В наличии", self.db.count(key)),
+                    ),
                     note="Удалите исходное сообщение из чата вручную. Бот не смог его удалить."
                     if args[-1] == "delete_failed"
                     else "",
@@ -1150,18 +1310,20 @@ class Panel:
                 [[b("К лоту", "lot", key), b("Весь склад", "inventory")], HOME],
             )
         if kind in ("price", "name", "description"):
-            lot = await self.api.call("item", key=key)
             if kind == "price":
-                try:
-                    value = lots.price_text(text)
-                except (InvalidOperation, ValueError):
+                value = lots.price_text(text)
+            elif not 1 <= len(text) <= 1500:
+                raise ValueError()
+            lot = await self.api.call("item", key=key)
+            if not lot or lot.get("id") != key:
+                raise Failure("denied")
+            self.db.remember("lot", key, lot=lot.get("name"))
+            if kind == "price":
+                if lot.get("price") is None:
                     return (
-                        "Проверьте цену",
-                        "Введите положительную цену, например 199,90.",
-                        [
-                            [b("Ввести цену", "ask", "price", key)],
-                            [b("‹ К лоту", "lot", key)],
-                        ],
+                        "Нет текущей цены",
+                        "Обновите лот и попробуйте ещё раз.",
+                        [[b("К лоту", "lot", key)], HOME],
                     )
                 return confirm(
                     "Изменить цену?",
@@ -1175,13 +1337,8 @@ class Panel:
                     "price",
                     key,
                     value,
+                    str(lot["price"]),
                     back=("lot", key),
-                )
-            if len(text) > 1500:
-                return (
-                    "Слишком длинный текст",
-                    "Введите до 1500 символов.",
-                    [[b("Повторить", "ask", kind, key)], [b("‹ К лоту", "lot", key)]],
                 )
             return confirm(
                 "Изменить название?" if kind == "name" else "Изменить описание?",
@@ -1200,31 +1357,44 @@ class Panel:
             return self.replies.prepare(action, text)
         if kind == "group":
             group = int(text)
-            if group == self.forum.group:
-                raise ForumError(
-                    "Группа переписки уже подключена. Выберите другую группу для уведомлений."
-                )
-            if group >= 0:
+            if group == self.forum.group or not -(2**52) < group < 0:
                 raise ValueError()
             return confirm(
                 "Подключить группу?",
                 f"{group}\nУчастники смогут видеть уведомления о продажах и отзывах.",
                 "group",
                 str(group),
+                back=input_back(action),
             )
         if kind == "budget":
             budget = cents(text)
-            return confirm("Лимит на сутки", rub(budget), "budget", budget)
+            return confirm(
+                "Лимит на сутки", rub(budget), "budget", budget, back=input_back(action)
+            )
         if kind == "product":
             if text.count("{product}") != 1 or len(text) > 500:
                 raise ValueError()
-            return confirm("Шаблон выдачи", text, "rule", "products", key, text)
+            return confirm(
+                "Шаблон выдачи",
+                Card(fields=self.db.names("lot", key), quote=text),
+                "rule",
+                "products",
+                key,
+                text,
+                back=input_back(action),
+            )
         if kind == "command":
             command, reply = text.split(maxsplit=1)
             if len(command) > 50 or len(reply) > 1500:
                 raise ValueError()
             return confirm(
-                "Автоответ", text, "rule", "commands", command.casefold(), reply
+                "Автоответ",
+                text,
+                "rule",
+                "commands",
+                command.casefold(),
+                reply,
+                back=input_back(action),
             )
         if kind == "priority":
             interval, limit = text.split()
@@ -1235,24 +1405,29 @@ class Panel:
             rule = {"minutes": minutes, "max": maximum, "id": args[1]}
             return confirm(
                 "Сохранить расписание?",
-                f"{key}\nКаждые {minutes} мин · до {rub(maximum)} за поднятие",
+                Card(
+                    f"Каждые {minutes} мин · до {rub(maximum)} за поднятие",
+                    fields=self.db.names("lot", key),
+                    code=key,
+                ),
                 "rule",
                 "priorities",
                 key,
                 rule,
+                back=input_back(action),
             )
         raise ValueError()
 
     async def apply(self, op, key, *args):
         db = self.db
         if op == "login":
-            await self.cancel_profile()
             return await self.login.confirm(key, self.engine)
         if op == "refund":
             return await self.refunds.apply(key, *args)
         if op in ("save_shortcut", "delete_shortcut"):
             return self.replies.change(op, key, *args)
         if op == "restart":
+            await self.engine.drain()
             return (
                 "🔁  Перезапускаюсь",
                 "Завершаю текущие операции. После подключения пришлю новое меню.",
@@ -1296,6 +1471,24 @@ class Panel:
             if key == "priorities":
                 value["next"] = int(time.time()) + value["minutes"] * 60
             db.update(key, name, value)
+        elif op == "reconcile_delivery":
+            if not db.reconcile_delivery(key, delivered=args[0]):
+                return (
+                    "Резерв не изменён",
+                    "Запись уже обработана, выдача выполняется или резерв недоступен.",
+                    [[b("К журналу", "audit")], HOME],
+                )
+            return (
+                "Доставка подтверждена" if args[0] else "Товар возвращён на склад",
+                "Повторной отправки не будет. Статус сделки на Playerok не изменён.",
+                [
+                    [
+                        b("К сделке", "deal", key.removeprefix("delivery:")),
+                        b("К журналу", "audit"),
+                    ],
+                    HOME,
+                ],
+            )
         elif op == "check":
             db.checked(key)
             if key.startswith("refund:"):
@@ -1311,18 +1504,22 @@ class Panel:
                 return (
                     "Выдача выключена",
                     "Сначала проверьте настройки автовыдачи.",
-                    [BACK, HOME],
+                    [[b("К сделке", "deal", key)], BACK, HOME],
                 )
             try:
-                await self.engine.deliver(key)
+                delivered = await self.engine.deliver(key, *args)
             finally:
                 record = db.action("delivery:" + key)
                 if record:
                     await self.forum.update_action(
                         key, "SENT" if record["state"] == "done" else None
                     )
-            if not record or record["state"] != "done":
-                return "Нет новой выдачи", "Проверьте склад, шаблон и журнал.", [HOME]
+            if not delivered:
+                return (
+                    "Нет новой выдачи",
+                    "Обновите сделку. Проверьте покупателя, остаток, шаблон и журнал.",
+                    [[b("К сделке", "deal", key), b("К журналу", "audit")], HOME],
+                )
         elif op in ("reply", "sent", "price", "edit", "read", "publish"):
             if op == "publish" and (
                 db.blocked("publish", key) or db.blocked("restore", key)
@@ -1349,6 +1546,8 @@ class Panel:
                     return self.replies.changed(key, args[0])
             if op == "price":
                 params["price"] = args[0]
+                if len(args) > 1:
+                    params["previous"] = args[1]
             elif op == "edit":
                 params.update(field=args[0], value=args[1])
             elif op == "publish":
@@ -1399,17 +1598,17 @@ class Panel:
                 [[b("К лоту", "lot", args[0])], HOME],
             )
         if op in ("read", "sent", "deliver", "price", "edit", "publish"):
-            target = {
-                "read": "chat",
-                "sent": "deal",
-                "deliver": "deal",
-                "price": "lot",
-                "edit": "lot",
-                "publish": "lot",
+            title, button, target = {
+                "read": ("Чат прочитан", "К переписке", "chat"),
+                "sent": ("Заказ отмечен отправленным", "К сделке", "deal"),
+                "deliver": ("Товар отправлен", "К сделке", "deal"),
+                "price": ("Цена изменена", "К лоту", "lot"),
+                "edit": ("Лот изменён", "К лоту", "lot"),
+                "publish": ("Лот опубликован", "К лоту", "lot"),
             }[op]
             return (
-                "✓  Готово",
-                "Изменения сохранены.",
-                [[b("Открыть", target, key)], HOME],
+                "✓  " + title,
+                Card(fields=db.names(target, key), code=key),
+                [[b(button, target, key)], HOME],
             )
         return "Готово", "Запрос обработан.", [HOME]

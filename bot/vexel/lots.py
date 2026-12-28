@@ -387,6 +387,7 @@ class Editor:
         with self.db.performing(operation):
             key = await self.api.call("draft", **params)
             self.db.link_draft(operation, key)
+        self.db.remember("lot", key, lot=params["name"])
         return (
             "✓  Черновик сохранён",
             Card(

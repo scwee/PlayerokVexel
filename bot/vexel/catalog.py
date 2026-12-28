@@ -6,7 +6,7 @@ from . import media
 from .bridge import Failure
 from .forum import buyer_name
 from .labels import flag, label, money, person, stars, state, when
-from .profile import SellerProfile
+from .profile import SellerProfile, offset_name
 from .store import rub
 from .ui import HOME, Card, clip
 from .ui import button as b
@@ -18,6 +18,45 @@ TITLES = {
     "reviews": "⭐  Отзывы",
     "messages": "💬  Переписка",
 }
+
+
+def chat_entries(messages, key, latest, rows):
+    """Fit every header and a preview in one card. Share spare room among long texts."""
+    budget = 1700 - sum(len(header) + 8 for header, _, _ in messages)
+    sizes = [0] * len(messages)
+    for index, remaining in zip(
+        sorted(range(len(messages)), key=lambda i: len(messages[i][1])),
+        range(len(messages), 0, -1),
+    ):
+        sizes[index] = min(len(messages[index][1]), max(1, budget // remaining))
+        budget -= sizes[index]
+    entries = []
+    for i, ((header, text, files), size) in enumerate(zip(messages, sizes), 1):
+        entries.append((header, clip(text, size)))
+        actions = []
+        if len(text) > size:
+            actions.append(
+                b(
+                    f"Читать целиком · №{i}",
+                    "full_message",
+                    key,
+                    header,
+                    text,
+                    0,
+                    latest,
+                )
+            )
+        if len(files) == 1:
+            actions.append(
+                b(f"📎 {files[0][0]} · №{i}", "attachment", key, files[0][1])
+            )
+        elif files:
+            actions.append(
+                b(f"📎 Вложения ({len(files)}) · №{i}", "attachments", key, files)
+            )
+        if actions:
+            rows.append(actions)
+    return entries
 
 
 class Catalog:
@@ -33,6 +72,7 @@ class Catalog:
             "inventory",
             "prices",
             "full_message",
+            "attachments",
         }
     )
 
@@ -50,6 +90,7 @@ class Catalog:
         updated = {key: value for key, value in names.items() if key in tracked}
         for item in items:
             if item.get("name"):
+                self.db.remember("lot", item["id"], lot=item["name"])
                 updated[item["id"]] = clip(" ".join(item["name"].split()), 54)
         if updated != names:
             self.db.set("lot_names", updated)
@@ -92,6 +133,8 @@ class Catalog:
     async def listing(self, kind, key="", after=None):
         rows = []
         entries = []
+        messages = []
+        offset = self.profile.offset
         # Capture before the request, including an empty inbox. A newer event
         # must not silently become the target of an older reply button.
         latest = self.db.latest_incoming(key) if kind == "messages" else None
@@ -133,6 +176,7 @@ class Catalog:
                     caption += "  ·  " + snippet
                 rows.append([b(caption, "chat", ident)])
             elif kind == "deals":
+                self.db.remember_deal(obj)
                 product = label(obj.get("item") or {})
                 marker = "⚠️ " if obj.get("hasProblem") else ""
                 rows.append([b(f"{marker}{state(obj)}  ·  {product}", "deal", ident)])
@@ -152,27 +196,14 @@ class Catalog:
                     and user.get("username")
                 ):
                     self.replies.remember(key, author)
-                stamp = when(obj.get("createdAt"))
-                header = clip(author, 24) + ("  ·  " + stamp if stamp else "")
-                text = obj.get("text") or ""
-                for n, url in enumerate(media.links(obj), 1):
-                    text += f"\n📎 Вложение {n}"
-                    rows.append([b(f"📎 {n} · {header}", "attachment", key, url)])
-                entries.append((header, clip(text.strip() or "Событие чата", 215)))
-                if len(text) > 215:
-                    rows.append(
-                        [
-                            b(
-                                "Читать целиком  ·  " + header,
-                                "full_message",
-                                key,
-                                header,
-                                text[:4000],
-                                0,
-                                latest,
-                            )
-                        ]
-                    )
+                stamp = when(obj.get("createdAt"), offset)
+                number = len(data["items"]) - len(messages)
+                header = f"№{number}  {clip(author, 24)}" + (
+                    "  ·  " + stamp if stamp else ""
+                )
+                files = media.attachments(obj)
+                body = "\n".join(filter(None, (media.summary(files), obj.get("text"))))
+                messages.append((header, body or "Событие чата", files))
         lead = ""
         note = ""
         if not data["items"]:
@@ -208,7 +239,8 @@ class Catalog:
             rows.append(tools)
         if kind == "messages":
             heading = "💬  " + self.replies.recipient(key)
-            entries.reverse()
+            messages.reverse()
+            entries = chat_entries(messages, key, latest, rows)
             extra = [b("⚡ Быстрые ответы", "quick", key, latest)]
             pinned = key in self.db.get("pins", {})
             extra.append(
@@ -238,7 +270,7 @@ class Catalog:
                     ],
                 )
             if any(when(obj.get("createdAt")) for obj in data["items"]):
-                note = "Время указано по UTC."
+                note = "Время указано по " + offset_name(offset) + "."
         nav = []
         if after:
             nav.append(b("К началу", "page", kind, key))
@@ -264,6 +296,17 @@ class Catalog:
     async def view(self, action, *args):
         db = self.db
         call = self.api.call
+        if action == "attachments":
+            key, files = args
+            return (
+                "📎  Вложения",
+                self.replies.recipient(key),
+                [
+                    [b(f"{i} · {kind}", "attachment", key, url)]
+                    for i, (kind, url) in enumerate(files, 1)
+                ]
+                + [[b("‹ Чат", "chat", key)], HOME],
+            )
         if action == "full_message":
             key, author, text, offset, latest = args
             nav = []
@@ -295,7 +338,7 @@ class Catalog:
                 "💬  " + author,
                 Card(quote=text[offset : offset + 1500]),
                 [
-                    nav,
+                    *([nav] if nav else []),
                     [
                         b("📎 Ответить", "ask", "reply", key, latest),
                         b("‹ Чат", "chat", key),
@@ -315,8 +358,9 @@ class Catalog:
             return await self.listing("messages", args[0])
         if action == "deal":
             d = await call("deal", key=args[0])
-            if not d:
+            if not d or d.get("id") != args[0]:
                 raise ValueError()
+            db.remember_deal(d)
             rows = []
             if d.get("chat"):
                 chat = d["chat"]["id"]
@@ -343,7 +387,10 @@ class Catalog:
                 and not db.action("refund:" + args[0])
             ):
                 rows.append([b("Отметить отправленным", "confirm", "sent", args[0])])
-                rows.append([b("Выдать со склада", "confirm", "deliver", args[0])])
+                if not db.refund_blocked(args[0]):
+                    rows.append([b("Выдать со склада", "confirm", "deliver", args[0])])
+                elif db.action("delivery:" + args[0]):
+                    rows.append([b("Проверить выдачу", "check", "delivery:" + args[0])])
             facts = [("Статус", state(d)), ("Стоимость", money(item))]
             other = d.get("user") if sale else item.get("user")
             if other:
@@ -439,6 +486,6 @@ class Catalog:
                     for p in prices
                     if p.get("price") is not None
                 ]
-                + [HOME],
+                + [[b("К лоту", "lot", args[0]), *HOME]],
             )
         raise ValueError("unknown view")

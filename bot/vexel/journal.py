@@ -4,7 +4,7 @@ import time
 
 from .bridge import Failure
 from .store import rub
-from .ui import HOME, Card, confirm
+from .ui import HOME, Card, clip, confirm
 from .ui import button as b
 
 PAGE = 8
@@ -42,9 +42,27 @@ def target(op, key):
     return None
 
 
-def entry(record, action):
+def subject(db, op, obj, item=None):
+    link = target(op, obj)
+    if not link:
+        return ()
+    fields = db.names(link[1][0], obj)
+    if op == "delivery" and item and "Лот" not in dict(fields):
+        fields = db.names("lot", item) + fields
+    return fields
+
+
+def entry(db, record, action):
     stamp = time.strftime("%d.%m %H:%M", time.gmtime(record["ts"]))
     label = OPERATIONS.get(record["kind"], "Операция")
+    obj = (
+        record["k"].removeprefix("delivery:")
+        if record["kind"] == "delivery"
+        else record["item"]
+    )
+    names = subject(db, record["kind"], obj, record["item"])
+    if names:
+        label += "  ·  " + clip(" · ".join(value for _, value in names), 22)
     if record["cost"]:
         label += "  ·  " + rub(record["cost"])
     return [b(f"{label}  ·  {stamp}", action, record["k"])]
@@ -61,7 +79,9 @@ def nav(kind, page, more):
 
 
 class Journal:
-    ACTIONS = frozenset({"audit", "check", "resolve", "history", "operation"})
+    ACTIONS = frozenset(
+        {"audit", "check", "resolve", "history", "operation", "verify_delivery"}
+    )
 
     def __init__(self, db, api):
         self.db = db
@@ -72,6 +92,35 @@ class Journal:
         return self.db.pending_count() + len(getattr(self.api, "claims", None) or ())
 
     async def view(self, action, *args):
+        if action == "verify_delivery":
+            key, delivered = args
+            record = self.db.action(key)
+            if (
+                not record
+                or record["kind"] != "delivery"
+                or record["state"] not in ("pending", "check")
+                or key in self.db.active
+            ):
+                return self.detail(key)
+            deal = key.removeprefix("delivery:")
+            return confirm(
+                "Подтвердить доставку?" if delivered else "Вернуть товар на склад?",
+                Card(
+                    "Проверьте переписку и сделку на Playerok.",
+                    fields=subject(self.db, "delivery", deal, record["item"]),
+                    code=deal,
+                    note="Содержимое резерва будет удалено без возможности восстановления."
+                    if delivered
+                    else "Товар станет доступен другим покупателям. Подтверждайте только если уверены, что покупатель его не получил.",
+                ),
+                "reconcile_delivery",
+                key,
+                delivered,
+                back=("check", key),
+                submit="Доставлено · удалить резерв"
+                if delivered
+                else "Вернуть на склад",
+            )
         if action == "audit":
             return await self.audit(*args)
         if action == "history":
@@ -91,10 +140,17 @@ class Journal:
         total = count + len(keys)
         page = min(page, max(0, (total - 1) // PAGE))
         offset = page * PAGE
-        rows = [entry(record, "check") for record in self.db.pending(PAGE, offset)]
+        rows = [
+            entry(self.db, record, "check") for record in self.db.pending(PAGE, offset)
+        ]
         start = max(0, offset - count)
         for i, key in enumerate(keys[start : start + PAGE - len(rows)], start + 1):
-            title = EVENTS.get(key.partition(":")[0], "Событие")
+            kind, _, obj = key.partition(":")
+            title = EVENTS.get(kind, "Событие")
+            if kind == "message":
+                obj = obj.rpartition(":")[0]
+            for _, value in subject(self.db, kind, obj):
+                title += "  ·  " + clip(value, 16)
             rows.append([b(f"{title}  ·  №{i}", "resolve", key)])
         return (
             "🗂  Журнал",
@@ -105,7 +161,7 @@ class Journal:
                 if event_count == 0
                 else "Не удалось получить события. Повторите проверку позже.",
                 fields=(("Операции", count), ("События", event_count)),
-                note="Время по UTC. Сверка не повторяет операцию и не возвращает товар на склад."
+                note="Время по UTC. Сверка не повторяет операцию. Возврат на склад требует отдельного подтверждения."
                 if rows
                 else "",
             ),
@@ -119,7 +175,7 @@ class Journal:
 
     def history(self, page=0):
         records = self.db.history(PAGE + 1, page * PAGE)
-        rows = [entry(record, "operation") for record in records[:PAGE]]
+        rows = [entry(self.db, record, "operation") for record in records[:PAGE]]
         return (
             "🕓  История",
             Card(
@@ -143,16 +199,20 @@ class Journal:
         obj = key.removeprefix("delivery:") if op == "delivery" else record["item"]
         link = target(op, obj)
         fields = [
-            ("Время, UTC", time.strftime("%d.%m · %H:%M", time.gmtime(record["ts"])))
+            *subject(self.db, op, obj, record["item"]),
+            ("Время, UTC", time.strftime("%d.%m · %H:%M", time.gmtime(record["ts"]))),
         ]
         if record["cost"]:
             fields.append(("Сумма", rub(record["cost"])))
         state = record["state"]
         caption = OPERATIONS.get(op, "Операция")
-        if state in ("done", "checked"):
-            fields.append(
-                ("Статус", "Выполнено" if state == "done" else "Сверено вручную")
-            )
+        if state in ("done", "checked", "returned"):
+            status = {
+                "done": "Выполнено",
+                "checked": "Сверено вручную",
+                "returned": "Возвращено на склад",
+            }
+            fields.append(("Статус", status[state]))
             rows = [[link]] if link else []
             return (
                 caption,
@@ -164,6 +224,23 @@ class Journal:
             if state == "sent"
             else "Перед повтором убедитесь, что операция не выполнилась."
         )
+        if op == "delivery" and state in ("pending", "check"):
+            return (
+                "Покупатель получил товар?",
+                Card(
+                    "Проверьте переписку перед выбором. При сомнении оставьте товар в резерве.",
+                    tuple(fields),
+                    code=obj,
+                ),
+                [
+                    [link],
+                    [
+                        b("Доставлено", "verify_delivery", key, True),
+                        b("Не доставлено", "verify_delivery", key, False),
+                    ],
+                    BACK,
+                ],
+            )
         if op == "refund":
             note = "Проверьте возврат на Playerok. Сверка не запустит повторный возврат и не разблокирует выдачу."
         return self.review(
@@ -180,6 +257,7 @@ class Journal:
             key,
             Card(
                 EVENTS.get(kind, "Событие"),
+                fields=subject(self.db, kind, obj),
                 code=obj if link else key,
                 note="Проверьте результат. Подтверждение уберёт событие из журнала без повторного запуска.",
             ),

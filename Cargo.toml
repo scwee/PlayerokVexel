@@ -4,7 +4,9 @@ version = "0.3.0"
 edition = "2024"
 license = "MIT"
 description = "Unofficial async Playerok GraphQL client"
-include = ["/src/**", "/build.rs", "/graphql/**", "/examples/**", "/LICENSE", "/README.md", "/PERFORMANCE.md", "/Cargo.lock", "!.DS_Store"]
+repository = "https://github.com/scwee/PlayerokVexel"
+readme = "docs/sdk.md"
+include = ["/src/**", "/build.rs", "/graphql/**", "/examples/**", "/LICENSE", "/README.md", "/docs/sdk.md", "/docs/vexel.svg", "/PERFORMANCE.md", "/Cargo.lock", "!.DS_Store"]
 
 [features]
 sqlite = ["dep:rusqlite"]
@@ -19,7 +21,7 @@ serde_json = {version="1",features=["raw_value","arbitrary_precision"]}
 rust_decimal = { version="1", features=["serde-arbitrary-precision"] }
 thiserror = "2"
 tracing = "0.1"
-rusqlite = { version="0.37", features=["bundled"], optional=true }
+rusqlite = { version="0.41.1", features=["bundled"], optional=true }
 async-stream = "0.3"
 futures-util = "0.3"
 sha2 = "0.10"

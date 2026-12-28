@@ -139,9 +139,9 @@ class Login:
     def failed(text):
         return "Вход не изменён", text, [[CHANGE], HOME]
 
-    async def receive(self, msg, mid, deadline):
+    async def remove_source(self, msg):
+        """Complete deletion before the cancellable account preview starts."""
         self.clear()
-        self.preview_mid = mid
         self.ui.cancel_confirmations()
         try:
             if not await self.ui.bot.delete_message(
@@ -152,6 +152,9 @@ class Login:
             return self.failed(
                 "Не удалось удалить сообщение. Удалите его вручную. Проверка не запускалась."
             )
+
+    async def receive(self, msg, mid, deadline):
+        self.preview_mid = mid
         if time.monotonic() >= deadline:
             return self.failed("Время ввода истекло. Начните заново.")
         if msg.reply_to_message and msg.reply_to_message.message_id != mid:

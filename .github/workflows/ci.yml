@@ -28,7 +28,21 @@ jobs:
       - run: cargo build --locked --manifest-path bot/bridge/Cargo.toml --target-dir target
       - run: cargo build --locked --all-features
       - run: cargo check --locked --no-default-features
+      - run: cargo test --locked --all-features
+      - run: cargo test --locked --no-default-features
+      - run: cargo test --locked --manifest-path bot/bridge/Cargo.toml --target-dir target
       - run: cargo package --locked
+
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: cargo install cargo-audit --version 0.23.0 --locked
+      - run: cargo audit --file Cargo.lock
+      - run: cargo audit --file bot/bridge/Cargo.lock
 
   vexel:
     runs-on: ${{ matrix.os }}
@@ -45,7 +59,11 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install -r bot/requirements.txt
+      - run: python -m pip install -r bot/requirements.txt ruff==0.15.5
+      - run: ruff check bot
+      - run: ruff format --check bot
+      - run: python -m unittest discover -s tests
+        working-directory: bot
       - run: python -m compileall -q bot
       - run: python -c "import vexel.__main__, vexel.panel"
         working-directory: bot
